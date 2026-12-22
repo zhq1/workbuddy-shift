@@ -305,6 +305,9 @@ jobs:
           UPDATE_ARCH: ${{ matrix.update_arch }}
           UPDATE_ARCHIVE_NAME: ${{ matrix.update_archive_name }}
           BUNDLE_DIR: target/${{ matrix.target }}/release/bundle/${{ matrix.update_bundle }}
+          UPDATE_OWNER: ${{ github.repository_owner }}
+          UPDATE_REPO: ${{ github.event.repository.name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           # 版本单一来源：根 Cargo.toml 的 [workspace.package] version
           VER="${GITHUB_REF_NAME#v}"
@@ -315,7 +318,14 @@ jobs:
             echo "error: 无法确定版本号（tag 与 Cargo.toml [workspace.package] version 均未取到）" >&2
             exit 1
           fi
-          echo "updater bundle dir: $BUNDLE_DIR (version $VER)"
+          # 本地定制：手动 dispatch 产物发到 local-<版本> Release，清单 URL 指向该 tag；
+          # tag 发布（v*）用脚本默认 v${VERSION}，不改上游行为。
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            export UPDATE_TAG="local-${VER}"
+          fi
+          export OWNER_ARG="$UPDATE_OWNER"
+          export REPO_ARG="$UPDATE_REPO"
+          echo "updater bundle dir: $BUNDLE_DIR (version $VER), tag=${UPDATE_TAG:-v${VER}}"
           ls -la "$BUNDLE_DIR" || true
           if [ "$UPDATE_OS" = "linux" ]; then
             # linux 有 deb / AppImage 两种安装形态：各自收集归档与签名，再生成两份 manifest。
@@ -342,12 +352,12 @@ jobs:
               UPDATE_KEYS="linux-${UPDATE_ARCH}-appimage linux-${UPDATE_ARCH}" \
               UPDATE_ARCHIVE_NAME="workbuddy-shift-linux-${UPDATE_ARCH}.AppImage" \
               UPDATE_JSON_NAME="latest-linux-${UPDATE_ARCH}.json" \
-              BUNDLE_DIR="$LINUX_ROOT/appimage" sh scripts/gen-update-json.sh
+              BUNDLE_DIR="$LINUX_ROOT/appimage" sh scripts/gen-update-json.sh "$OWNER_ARG" "$REPO_ARG"
             UPDATE_VERSION="$VER" UPDATE_OS=linux UPDATE_ARCH="$UPDATE_ARCH" UPDATE_BUNDLE=deb \
               UPDATE_KEYS="linux-${UPDATE_ARCH}-deb" \
               UPDATE_ARCHIVE_NAME="workbuddy-shift-linux-${UPDATE_ARCH}.deb" \
               UPDATE_JSON_NAME="latest-linux-deb-${UPDATE_ARCH}.json" \
-              BUNDLE_DIR="$LINUX_ROOT/deb" sh scripts/gen-update-json.sh
+              BUNDLE_DIR="$LINUX_ROOT/deb" sh scripts/gen-update-json.sh "$OWNER_ARG" "$REPO_ARG"
             cp "$LINUX_ROOT/appimage/latest-linux-${UPDATE_ARCH}.json" dist-bin/
             cp "$LINUX_ROOT/deb/latest-linux-deb-${UPDATE_ARCH}.json" dist-bin/
             exit 0
@@ -390,7 +400,7 @@ jobs:
             cp "$ARCHIVE" "dist-bin/$UPDATE_ARCHIVE_NAME"
           fi
           cp "$ARCHIVE.sig" "dist-bin/$UPDATE_ARCHIVE_NAME.sig"
-          UPDATE_VERSION="$VER" sh scripts/gen-update-json.sh
+          UPDATE_VERSION="$VER" sh scripts/gen-update-json.sh "$OWNER_ARG" "$REPO_ARG"
           MANIFEST="$BUNDLE_DIR/latest-${UPDATE_OS}-${UPDATE_ARCH}.json"
           test -f "$MANIFEST"
           cp "$MANIFEST" dist-bin/

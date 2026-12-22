@@ -55,11 +55,28 @@ jobs:
           TAG: ${{ inputs.tag }}
         run: |
           set -e
+          # 版权红线：Release 资产附 License + NOTICE，保留上游出处与原作者署名。
+          cp LICENSE NOTICE release-assets/
+          NOTES=$(cat <<'EOF'
+          本地定制版聚合产物：macOS (x64/arm64) .app/.dmg + Windows NSIS 安装包。
+          由 publish-local-release workflow 从 build runs 汇总。
+
+          ## 出处与许可
+          本项目为 workbuddy-switch（MIT, Copyright (c) 2026 wb-switch）与
+          magicapple123/workbuddy-shift（MIT）的二次开发衍生版本，非原创。
+          上游出处：https://github.com/changexbc/workbuddy-switch
+          https://github.com/magicapple123/workbuddy-shift
+          完整许可与署名见随附 LICENSE / NOTICE 文件（已随每个平台安装包附带）。
+          EOF
+          )
           # 用 local-* tag，不匹配 build.yml 的 v* 触发条件，避免重复全平台构建。
-          gh release create "$TAG" \
-            --title "Local build $TAG" \
-            --notes "本地定制版聚合产物：macOS (x64/arm64) .app/.dmg + Windows NSIS 安装包。由 publish-local-release workflow 从 build runs 汇总。" \
-            release-assets/*/* || \
-          gh release upload "$TAG" release-assets/*/* --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/*/* LICENSE NOTICE --clobber
+          else
+            gh release create "$TAG" \
+              --title "Local build $TAG" \
+              --notes "$NOTES" \
+              release-assets/*/* LICENSE NOTICE
+          fi
           echo "=== published assets ==="
           gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size) bytes"'

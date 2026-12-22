@@ -107,7 +107,9 @@ fi
 PUB_DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 # 第 4 条 B：资产 URL 必须是 tag 固定路径。用 releases/latest/download 时，
 # 「检查到 vN」与「下载」之间若发布了 vN+1，会拿到 vN+1 的包却用 vN 的签名校验。
-TAG="v${VERSION#v}"
+# 本地定制：UPDATE_TAG 允许把清单 URL 指向实际承载资产的 Release tag（如 local-0.10.8），
+# 不传时仍用上游默认 v${VERSION}，保持原行为。
+TAG="${UPDATE_TAG:-v${VERSION#v}}"
 URL="https://github.com/$OWNER/$REPO/releases/download/$TAG/$ARCHIVE_NAME"
 
 # 第 4 条 H / R5-01：清单 `notes` 的语义是**卡片摘要（纯文本）**，不是 Release 说明全文。

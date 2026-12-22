@@ -51,6 +51,10 @@
     "externalBin": [
       "binaries/companion-runtime"
     ],
+    "resources": [
+      "../LICENSE",
+      "../NOTICE"
+    ],
     "macOS": {
       "minimumSystemVersion": "10.15"
     },
