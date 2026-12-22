@@ -40,7 +40,14 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Fetch upstream
-        run: git fetch upstream main
+        shell: bash
+        run: |
+          set -e
+          # actions/checkout 只配置 origin；显式注册 upstream（幂等）。
+          if ! git remote get-url upstream >/dev/null 2>&1; then
+            git remote add upstream https://github.com/magicapple123/workbuddy-shift.git
+          fi
+          git fetch upstream main
 
       - name: Detect new upstream commits
         id: detect
