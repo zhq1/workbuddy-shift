@@ -305,9 +305,6 @@ jobs:
           UPDATE_ARCH: ${{ matrix.update_arch }}
           UPDATE_ARCHIVE_NAME: ${{ matrix.update_archive_name }}
           BUNDLE_DIR: target/${{ matrix.target }}/release/bundle/${{ matrix.update_bundle }}
-          UPDATE_OWNER: ${{ github.repository_owner }}
-          UPDATE_REPO: ${{ github.event.repository.name }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           # 版本单一来源：根 Cargo.toml 的 [workspace.package] version
           VER="${GITHUB_REF_NAME#v}"
@@ -318,13 +315,12 @@ jobs:
             echo "error: 无法确定版本号（tag 与 Cargo.toml [workspace.package] version 均未取到）" >&2
             exit 1
           fi
-          # 本地定制：手动 dispatch 产物发到 local-<版本> Release，清单 URL 指向该 tag；
-          # tag 发布（v*）用脚本默认 v${VERSION}，不改上游行为。
-          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+          # 本地定制：清单 URL 指向本仓库 local-<版本> Release；资产上传用 gh 自动取当前仓库。
+          export OWNER_ARG="${GITHUB_REPOSITORY%%/*}"
+          export REPO_ARG="${GITHUB_REPOSITORY#*/}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             export UPDATE_TAG="local-${VER}"
           fi
-          export OWNER_ARG="$UPDATE_OWNER"
-          export REPO_ARG="$UPDATE_REPO"
           echo "updater bundle dir: $BUNDLE_DIR (version $VER), tag=${UPDATE_TAG:-v${VER}}"
           ls -la "$BUNDLE_DIR" || true
           if [ "$UPDATE_OS" = "linux" ]; then
