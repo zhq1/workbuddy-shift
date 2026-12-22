@@ -32,7 +32,7 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 必须与 `src-tauri/tauri.conf.json` 的 `plugins.updater.endpoints` 保持一致：
 /// 这里决定「查哪个仓库的版本、下载链接指向哪」，endpoints 决定实际下载安装；
 /// 两边一旦分叉，用户会被提示升级到上游版本，点一下就把本应用换成原版。
-pub const GITHUB_OWNER: &str = "magicapple123";
+pub const GITHUB_OWNER: &str = "zhq1";
 pub const GITHUB_REPO: &str = "workbuddy-shift";
 
 /// 成功结果缓存有效期（6 小时）。自动轮询（30 分钟）命中缓存，不发网络请求；
@@ -610,8 +610,8 @@ mod tests {
         assert_eq!(
             urls,
             vec![
-                "https://github.com/magicapple123/workbuddy-shift/releases/latest/download/latest.json",
-                "https://github.com/magicapple123/workbuddy-shift/releases/latest/download/latest-macos-aarch64.json",
+                "https://github.com/zhq1/workbuddy-shift/releases/latest/download/latest.json",
+                "https://github.com/zhq1/workbuddy-shift/releases/latest/download/latest-macos-aarch64.json",
             ]
         );
     }
@@ -622,9 +622,9 @@ mod tests {
         assert_eq!(
             urls,
             vec![
-                "https://github.com/magicapple123/workbuddy-shift/releases/latest/download/latest.json",
-                "https://github.com/magicapple123/workbuddy-shift/releases/latest/download/latest-windows-x86_64.json",
-                "https://github.com/magicapple123/workbuddy-shift/releases/latest/download/latest-macos-x86_64.json",
+                "https://github.com/zhq1/workbuddy-shift/releases/latest/download/latest.json",
+                "https://github.com/zhq1/workbuddy-shift/releases/latest/download/latest-windows-x86_64.json",
+                "https://github.com/zhq1/workbuddy-shift/releases/latest/download/latest-macos-x86_64.json",
             ]
         );
     }
@@ -632,7 +632,7 @@ mod tests {
     /// 默认更新源必须是本项目自己的发布仓库（上游 changexbc 会让用户被"升级"回原版）。
     #[test]
     fn github_constants_point_at_own_repository() {
-        assert_eq!(GITHUB_OWNER, "magicapple123");
+        assert_eq!(GITHUB_OWNER, "zhq1");
         assert_eq!(GITHUB_REPO, "workbuddy-shift");
     }
 
@@ -686,11 +686,11 @@ mod tests {
         let temp = TempConfig::new("owner-missing", Some(r#"{"repo":"workbuddy-shift"}"#));
         let config = load_github_config_at(&temp.file);
         assert_eq!(config["owner"], GITHUB_OWNER, "{config}");
-        assert_eq!(config["owner"], "magicapple123");
+        assert_eq!(config["owner"], "zhq1");
 
         let absent = TempConfig::new("no-file", None);
         let config = load_github_config_at(&absent.file);
-        assert_eq!(config["owner"], "magicapple123", "{config}");
+        assert_eq!(config["owner"], "zhq1", "{config}");
         assert_eq!(config["repo"], "workbuddy-shift");
     }
 
@@ -763,7 +763,7 @@ mod tests {
         let temp = TempConfig::new(
             "save-auto-check",
             Some(
-                r#"{"owner":"magicapple123","repo":"workbuddy-shift","proxy":"","autoCheck":false}"#,
+                r#"{"owner":"zhq1","repo":"workbuddy-shift","proxy":"","autoCheck":false}"#,
             ),
         );
         save_github_config_at(
@@ -775,7 +775,7 @@ mod tests {
         let config = load_github_config_at(&temp.file);
         assert_eq!(config["proxy"], "http://127.0.0.1:7897");
         assert_eq!(config["autoCheck"], json!(false), "缺省字段必须沿用旧值");
-        assert_eq!(config["owner"], "magicapple123");
+        assert_eq!(config["owner"], "zhq1");
 
         // 设置页开关显式提交时按提交值落盘。
         save_github_config_at(
