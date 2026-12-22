@@ -35,7 +35,10 @@ pub(crate) fn load_client_launch_config_at(path: &Path) -> Value {
 pub(crate) fn resolve_client_launch_config(input: Option<&Value>) -> Value {
     let mut cfg = default_client_launch_config();
     let map = input.and_then(Value::as_object);
-    if let Some(no_launch) = map.and_then(|map| map.get("no_launch")).and_then(Value::as_bool) {
+    if let Some(no_launch) = map
+        .and_then(|map| map.get("no_launch"))
+        .and_then(Value::as_bool)
+    {
         cfg["no_launch"] = json!(no_launch);
     }
     if let Some(logout) = map

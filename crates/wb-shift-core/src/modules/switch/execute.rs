@@ -463,20 +463,20 @@ pub fn switch_account_with_tasks(
     // 失败只降级为 `handoff_pending`（和 0.10.3 一样），不阻断切号。
     let handoff_captured = !logout_on_switch
         && previous_live
-        .as_ref()
-        .filter(|previous| account::get_str(previous, "id") != target_id)
-        .is_some_and(
-            |previous| match credential_owner::handoff::capture(variant, previous) {
-                Ok(()) => {
-                    eprintln!("[switch] 已保存登录态快照（切回可直接恢复）");
-                    true
-                }
-                Err(error) => {
-                    eprintln!("[switch] 保存登录态快照失败（降级为交接中）：{error}");
-                    false
-                }
-            },
-        );
+            .as_ref()
+            .filter(|previous| account::get_str(previous, "id") != target_id)
+            .is_some_and(
+                |previous| match credential_owner::handoff::capture(variant, previous) {
+                    Ok(()) => {
+                        eprintln!("[switch] 已保存登录态快照（切回可直接恢复）");
+                        true
+                    }
+                    Err(error) => {
+                        eprintln!("[switch] 保存登录态快照失败（降级为交接中）：{error}");
+                        false
+                    }
+                },
+            );
     let mut previous_live_verified = false;
     if !logout_on_switch {
         if let Some(previous) = previous_live

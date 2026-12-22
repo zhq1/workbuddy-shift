@@ -88,11 +88,9 @@ pub async fn get_travel_status(account_id: String) -> Result<Value, String> {
 /// 本地定制：GET /api/client-launch/config —— 是否禁止切换产品时启动客户端。
 #[tauri::command]
 pub async fn get_client_launch_config() -> Value {
-    tauri::async_runtime::spawn_blocking(
-        wb_shift_core::modules::config::load_client_launch_config,
-    )
-    .await
-    .unwrap_or_else(|_| wb_shift_core::modules::config::default_client_launch_config())
+    tauri::async_runtime::spawn_blocking(wb_shift_core::modules::config::load_client_launch_config)
+        .await
+        .unwrap_or_else(|_| wb_shift_core::modules::config::default_client_launch_config())
 }
 
 /// 本地定制：POST /api/client-launch/config —— 保存后立即生效。

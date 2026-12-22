@@ -762,9 +762,7 @@ mod tests {
     fn save_github_config_preserves_auto_check() {
         let temp = TempConfig::new(
             "save-auto-check",
-            Some(
-                r#"{"owner":"zhq1","repo":"workbuddy-shift","proxy":"","autoCheck":false}"#,
-            ),
+            Some(r#"{"owner":"zhq1","repo":"workbuddy-shift","proxy":"","autoCheck":false}"#),
         );
         save_github_config_at(
             &temp.dir,
