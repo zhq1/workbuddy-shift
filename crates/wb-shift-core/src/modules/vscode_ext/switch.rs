@@ -97,6 +97,11 @@ pub(super) fn close_vscode_for_switch_with(
 
 /// best-effort 重新打开本次由我们关闭的编辑器（复用关闭前记录的路径，D8）。
 pub fn relaunch_closed_editor(closed: &ClosedEditor) -> Result<(), String> {
+    // 本地编译版定制：只写凭据，不重新打开编辑器。
+    if crate::modules::client_launch::no_launch() {
+        let _ = closed;
+        return Ok(());
+    }
     launch_vscode(&closed.0)
 }
 

@@ -45,6 +45,7 @@ pub(crate) fn with_defaults(mut cfg: Value, defaults: Value) -> Value {
 mod automation;
 mod bundle;
 mod checkin;
+mod client_launch;
 mod client_paths;
 mod credential;
 mod desktop;
@@ -57,6 +58,10 @@ pub use token_history::{
 };
 // 客户端安装位置（issue #74 / T12）：四类客户端的手动指定，**仅本机**、不进设置包。
 pub(crate) use client_paths::mutable_client_path;
+pub use client_launch::{
+    default_client_launch_config, load_client_launch_config, no_launch_enabled,
+    save_client_launch_config,
+};
 pub use client_paths::{
     client_path_at, load_client_paths, manual_workbuddy_path, save_client_path,
     valid_manual_client_path, validate_client_path, ClientPathVerdict, ClientSlot,

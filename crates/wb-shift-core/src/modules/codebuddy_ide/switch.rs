@@ -280,6 +280,10 @@ pub(super) fn launch_codebuddy_ide_macos() -> Result<(), String> {
 }
 
 pub fn launch_codebuddy_ide() -> Result<(), String> {
+    // 本地编译版定制：只写凭据，不启动客户端。
+    if crate::modules::client_launch::no_launch() {
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     {
         launch_codebuddy_ide_macos()

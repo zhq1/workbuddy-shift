@@ -473,6 +473,11 @@ pub fn close_workbuddy(variant: WbVariant, timeout_secs: i64) -> Result<(), Stri
 /// progress 可选：macOS 启动与存活确认阶段推送心跳（避免界面长时间静默）；
 /// Windows/Linux 分支忽略该参数。
 pub fn launch_workbuddy(variant: WbVariant, progress: Option<&dyn Fn(&str)>) -> Result<(), String> {
+    // 本地编译版定制：切换产品时只写凭据，不调用启动客户端指令。
+    if crate::modules::client_launch::no_launch() {
+        let _ = (variant, progress);
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     {
         launch_workbuddy_macos(variant, progress)

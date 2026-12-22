@@ -471,6 +471,8 @@ pub fn run() {
             commands::save_auto_checkin_config,
             commands::get_checkin_logs,
             commands::get_travel_status,
+            commands::get_client_launch_config,
+            commands::save_client_launch_config,
             commands::get_auto_travel_config,
             commands::save_auto_travel_config,
             commands::refresh_account_token,

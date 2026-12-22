@@ -135,6 +135,12 @@ pub fn travel_config_file() -> PathBuf {
     store_dir().join("auto_travel_config.json")
 }
 
+/// 本地定制：切换产品/账号时不启动客户端（`no_launch`）。
+/// 独立文件、仅本机、不进设置包；默认 true（保持本地编译版行为）。
+pub fn client_launch_config_file() -> PathBuf {
+    store_dir().join("client_launch_config.json")
+}
+
 /// 凭据（R6-06 按需解密）设置：只读 / 写开关、首次说明、平台探测结论。
 ///
 /// 独立文件而不塞进签到配置：这份配置描述「本机客户端能不能解密」，

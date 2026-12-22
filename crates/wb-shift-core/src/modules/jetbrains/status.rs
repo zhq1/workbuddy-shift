@@ -417,6 +417,11 @@ pub fn close_running_plugin_ides() -> Result<ClosedIdes, String> {
 
 /// 重新打开本次由我们关闭的 IDE；失败聚合成一条错误（不吞掉第一个原因）。
 pub fn relaunch_closed_ides(closed: ClosedIdes) -> Result<(), String> {
+    // 本地编译版定制：只写凭据，不重新打开 IDE。
+    if crate::modules::client_launch::no_launch() {
+        let _ = closed;
+        return Ok(());
+    }
     let mut errors: Vec<String> = Vec::new();
     for inst in &closed.instances {
         if let Err(error) = launch_ide(inst) {
