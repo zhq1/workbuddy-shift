@@ -1,0 +1,63 @@
+name: publish-local-release
+
+# 本地定制版产物发布：把指定 build runs 的 artifact 汇总成一个 GitHub Release。
+# 只在 workflow_dispatch 手动触发，不参与常规 tag 发布流程。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag（用 local-* 避免触发 v* 的 build workflow）"
+        required: true
+        default: "local-0.10.8"
+      runs:
+        description: "逗号分隔的 build run ID（mac-x64,mac-arm64,win-x64）"
+        required: true
+        default: "50991014968,50991023466,50991030709"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Collect artifacts from build runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_IDS: ${{ inputs.runs }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
+          mkdir -p release-assets
+          IFS=',' read -ra IDS <<< "$RUN_IDS"
+          for RID in "${IDS[@]}"; do
+            RID="$(echo "$RID" | tr -d ' ')"
+            [ -n "$RID" ] || continue
+            echo "::group::artifacts from run $RID"
+            gh api "repos/$REPO/actions/runs/$RID/artifacts" \
+              --jq '.artifacts[] | select(.expired == false) | "\(.id) \(.name)"' \
+            | while read -r AID ANAME; do
+                echo "downloading $ANAME (id=$AID)"
+                gh api "repos/$REPO/actions/artifacts/$AID/zip" > "/tmp/$ANAME.zip"
+                unzip -o -q "/tmp/$ANAME.zip" -d "release-assets/$ANAME"
+              done
+            echo "::endgroup::"
+          done
+          echo "=== files to publish ==="
+          find release-assets -type f -printf '%p %s bytes\n' | sort
+
+      - name: Create release and upload all assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -e
+          # 用 local-* tag，不匹配 build.yml 的 v* 触发条件，避免重复全平台构建。
+          gh release create "$TAG" \
+            --title "Local build $TAG" \
+            --notes "本地定制版聚合产物：macOS (x64/arm64) .app/.dmg + Windows NSIS 安装包。由 publish-local-release workflow 从 build runs 汇总。" \
+            release-assets/*/* || \
+          gh release upload "$TAG" release-assets/*/* --clobber
+          echo "=== published assets ==="
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size) bytes"'
