@@ -318,7 +318,9 @@ jobs:
           # 本地定制：清单 URL 指向本仓库 local-<版本> Release；资产上传用 gh 自动取当前仓库。
           export OWNER_ARG="${GITHUB_REPOSITORY%%/*}"
           export REPO_ARG="${GITHUB_REPOSITORY#*/}"
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+          # 仅当从分支手动 dispatch（GITHUB_REF_NAME 非 v*）时用 local- tag；
+          # 从 tag dispatch 或 tag push 时 Release tag 就是 v<VER>，manifest URL 必须一致。
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [[ "$GITHUB_REF_NAME" != v* ]]; then
             export UPDATE_TAG="local-${VER}"
           fi
           echo "updater bundle dir: $BUNDLE_DIR (version $VER), tag=${UPDATE_TAG:-v${VER}}"

@@ -1,0 +1,212 @@
+name: sync-upstream
+
+# 自动跟踪上游 magicapple123/workbuddy-shift：
+# 检测 upstream/main 新提交 → 把本地定制补丁重放到上游之上 → 同步升 patch 版本
+# → 推 main/tag 触发三平台构建与发布；冲突时建 Issue 并中止，不覆盖现有 Release。
+on:
+  schedule:
+    - cron: '0 2 * * *'   # 每天 10:00 (UTC+8)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '仅检查并输出计划，不推送、不构建'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      SYNC_BRANCH: sync-upstream-${{ github.run_id }}
+    steps:
+      - name: Checkout with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream
+        run: git fetch upstream main
+
+      - name: Detect new upstream commits
+        id: detect
+        shell: bash
+        run: |
+          set -e
+          BASE=$(git merge-base HEAD upstream/main)
+          UP_HEAD=$(git rev-parse upstream/main)
+          echo "merge-base=$BASE upstream=$UP_HEAD"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          echo "up_head=$UP_HEAD" >> "$GITHUB_OUTPUT"
+          if [ "$BASE" = "$UP_HEAD" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "上游无新提交，跳过同步。"
+          else
+            COUNT=$(git rev-list --count "$BASE..$UP_HEAD")
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "count=$COUNT" >> "$GITHUB_OUTPUT"
+            echo "上游新增 $COUNT 个提交。"
+          fi
+
+      - name: Replay custom patches onto upstream
+        id: replay
+        if: steps.detect.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -e
+          BASE="${{ steps.detect.outputs.base }}"
+          git checkout -B "$SYNC_BRANCH" upstream/main
+          mapfile -t PATCHES < <(git rev-list --reverse "$BASE..main")
+          echo "定制补丁 ${#PATCHES[@]} 个："
+          for sha in "${PATCHES[@]}"; do
+            echo "  $sha $(git log -1 --format=%s "$sha")"
+          done
+          for sha in "${PATCHES[@]}"; do
+            if ! git cherry-pick --allow-empty "$sha"; then
+              git cherry-pick --abort || true
+              echo "conflict=true" >> "$GITHUB_OUTPUT"
+              echo "conflict_sha=$sha" >> "$GITHUB_OUTPUT"
+              echo "冲突补丁：$sha"
+              exit 0
+            fi
+          done
+          echo "conflict=false" >> "$GITHUB_OUTPUT"
+          echo "全部补丁应用成功。"
+
+      - name: Open conflict issue
+        if: steps.detect.outputs.changed == 'true' && steps.replay.outputs.conflict == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE: ${{ steps.detect.outputs.base }}
+          UP_HEAD: ${{ steps.detect.outputs.up_head }}
+          SHA: ${{ steps.replay.outputs.conflict_sha }}
+        run: |
+          set -e
+          BODY=$(cat <<EOF
+          自动同步在重放定制补丁时发生冲突。未推送任何改动，main 与现有 Release 保持原样。
+
+          - 上游基线：\`$BASE\`
+          - 上游新 HEAD：\`$UP_HEAD\`
+          - 冲突补丁：\`$SHA\`
+
+          人工处理：
+          1. \`git fetch upstream main\`
+          2. \`git checkout -b sync/manual upstream/main\`
+          3. 按 \`git log --reverse $BASE..main\` 逐个 cherry-pick 并解决冲突
+          4. 同步升版本（Cargo.toml / tauri.conf.json / package.json / Cargo.lock）
+          5. push tag \`v<version>\` 触发三平台构建
+
+          本次自动同步已中止，不建 Release、不覆盖产物。
+          EOF
+          )
+          gh issue create \
+            --title "sync-upstream: 上游合并冲突，需人工处理" \
+            --body "$BODY"
+
+      - name: Bump version when upstream did not
+        id: version
+        if: steps.detect.outputs.changed == 'true' && steps.replay.outputs.conflict == 'false'
+        shell: bash
+        run: |
+          set -e
+          PREV_VER=$(git show main:Cargo.toml | grep -A6 '^\[workspace\.package\]' | grep -m1 '^version' | sed 's/.*"\(.*\)"/\1/' | tr -d '\r')
+          UP_VER=$(git show upstream/main:Cargo.toml | grep -A6 '^\[workspace\.package\]' | grep -m1 '^version' | sed 's/.*"\(.*\)"/\1/' | tr -d '\r')
+          NEW_VER=$(python3 - "$PREV_VER" "$UP_VER" <<'PY'
+          import sys
+          def v(s): return tuple(int(x) for x in s.split('.'))
+          prev, up = sys.argv[1], sys.argv[2]
+          if v(up) > v(prev):
+              print(up)
+          else:
+              base = v(prev) if v(prev) >= v(up) else v(up)
+              print(f"{base[0]}.{base[1]}.{base[2] + 1}")
+          PY
+          )
+          python3 - "$NEW_VER" <<'PY'
+          import re, sys, pathlib
+          ver = sys.argv[1]
+          p = pathlib.Path('Cargo.toml'); s = p.read_text()
+          m = re.search(r'(?m)^(\[workspace\.package\]\n(?:.*\n)*?version = )"[^"]+"', s)
+          if not m:
+              raise SystemExit('Cargo.toml workspace version not found')
+          p.write_text(s[:m.start()] + m.group(1) + f'"{ver}"' + s[m.end():])
+          for name in ('package.json', 'src-tauri/tauri.conf.json'):
+              p = pathlib.Path(name); s = p.read_text()
+              s = re.sub(r'("version"\s*:\s*")[^"]+(")', lambda x: x.group(1) + ver + x.group(2), s, count=1)
+              p.write_text(s)
+          members = re.findall(r'"(crates/[^"]+|src-tauri)"', pathlib.Path('Cargo.toml').read_text())
+          names = set()
+          for member in members:
+              cp = pathlib.Path(member) / 'Cargo.toml'
+              if cp.exists():
+                  mm = re.search(r'(?m)^name\s*=\s*"([^"]+)"', cp.read_text())
+                  if mm:
+                      names.add(mm.group(1))
+          p = pathlib.Path('Cargo.lock'); s = p.read_text()
+          def repl(block):
+              nm = re.search(r'(?m)^name\s*=\s*"([^"]+)"', block)
+              if nm and nm.group(1) in names:
+                  return re.sub(r'(?m)^version\s*=\s*"[^"]+"', f'version = "{ver}"', block, count=1)
+              return block
+          p.write_text(''.join(repl(b) for b in re.split(r'(?=\[\[package\]\])', s)))
+          PY
+          echo "version=$NEW_VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$NEW_VER" >> "$GITHUB_OUTPUT"
+          echo "版本同步完成：$PREV_VER / 上游 $UP_VER → $NEW_VER"
+
+      - name: Verify upstream attribution preserved
+        if: steps.detect.outputs.changed == 'true' && steps.replay.outputs.conflict == 'false'
+        shell: bash
+        run: |
+          set -e
+          grep -q 'changexbc/workbuddy-switch' NOTICE
+          grep -q 'agent-companion' NOTICE
+          grep -q 'magicapple123' README.md
+          grep -rq 'magicapple123' scripts/
+          echo "上游署名保留完整。"
+
+      - name: Dry run summary
+        if: steps.detect.outputs.changed == 'true' && steps.replay.outputs.conflict == 'false' && inputs.dry_run
+        shell: bash
+        run: |
+          echo "dry-run：变更=${{ steps.detect.outputs.count }} 补丁=全部应用 新版本=${{ steps.version.outputs.version }} 未推送、未构建。"
+
+      - name: Push synced main and trigger build
+        if: steps.detect.outputs.changed == 'true' && steps.replay.outputs.conflict == 'false' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
+          HAS_PAT: ${{ secrets.SYNC_PAT != '' }}
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: bash
+        run: |
+          set -e
+          git add Cargo.toml Cargo.lock package.json src-tauri/tauri.conf.json
+          git commit -m "chore(sync): 合入上游更新并同步版本至 $TAG"
+          git checkout main
+          git reset --hard "$SYNC_BRANCH"
+          git push origin main
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "error: tag $TAG 已存在，拒绝覆盖" >&2
+            exit 1
+          fi
+          git tag "$TAG"
+          git push origin "$TAG"
+          if [ "$HAS_PAT" != "true" ]; then
+            # GITHUB_TOKEN 的 push 不会触发下游 workflow，显式触发 tag 构建。
+            gh workflow run build.yml --ref "$TAG"
+          fi
+          echo "已推送 main 与 $TAG，构建已触发。"
