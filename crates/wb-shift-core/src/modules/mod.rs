@@ -4,6 +4,8 @@ pub mod auth_file;
 pub mod automation_sync;
 pub mod backup;
 pub mod checkin;
+/// 客户端启动控制：切换产品时只写凭据、不启动客户端（本地编译版定制）。
+pub mod client_launch;
 pub mod codebuddy_cli;
 pub mod codebuddy_cn_ide;
 pub mod codebuddy_ide;

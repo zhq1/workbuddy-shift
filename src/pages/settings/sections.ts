@@ -157,6 +157,18 @@ export const SETTINGS_SECTIONS: SettingsSectionSpec[] = [
     availability: "not-demo",
   },
   {
+    // 本地定制：切换产品/账号时是否自动启动官方客户端。仅桌面版可见（写本机配置）。
+    id: "settings-client-launch",
+    title: "客户端启动",
+    group: "account",
+    rows: ["切换产品时不启动客户端"],
+    keywords: [
+      "客户端启动", "不启动客户端", "切换产品", "切号启动", "自动启动",
+      "workbuddy", "codebuddy", "本地定制",
+    ],
+    availability: "not-demo",
+  },
+  {
     // 合并卡：原先「切号时同步归档」与「设置跨账号同步」是两张卡，都讲「切号时同步什么」，
     // 拆开看反而要来回比对。合起来后两个旧 id 都保留为段锚点。
     id: "settings-account-sync",

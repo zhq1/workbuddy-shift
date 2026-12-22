@@ -4,6 +4,7 @@ import type {
   CheckinConfig,
   CheckinLog,
   CheckinResult,
+  ClientLaunchConfig,
   CreditExpiry,
   CreditStatistics,
   KeepaliveNowSummary,
@@ -212,6 +213,18 @@ export async function getTravelStatus(accountId: string): Promise<TravelStatus> 
     return httpCall<TravelStatus>("get_travel_status", { accountId });
   }
   return call("get_travel_status", { accountId });
+}
+
+// ---------------------------------------------------------------------------
+// 本地定制：切换产品/账号不启动客户端
+// ---------------------------------------------------------------------------
+
+export function getClientLaunchConfig(): Promise<ClientLaunchConfig> {
+  return call("get_client_launch_config");
+}
+
+export function saveClientLaunchConfig(config: ClientLaunchConfig): Promise<ClientLaunchConfig> {
+  return call("save_client_launch_config", { config: config as unknown as Record<string, unknown> });
 }
 
 export function getAutoTravelConfig(): Promise<TravelConfig> {

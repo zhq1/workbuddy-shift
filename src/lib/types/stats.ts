@@ -107,6 +107,11 @@ export interface CheckinResult extends CheckinActivity {
   message?: string;
 }
 
+/** 本地定制：切换产品/账号时是否禁止启动客户端（设置页可切换）。 */
+export interface ClientLaunchConfig {
+  no_launch: boolean;
+}
+
 export interface TravelConfig {
   enabled: boolean;
   /** 出厂默认值（纯增量字段）：设置页「恢复默认」按它回填，前端不硬编码。 */
