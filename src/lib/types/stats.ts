@@ -107,9 +107,12 @@ export interface CheckinResult extends CheckinActivity {
   message?: string;
 }
 
-/** 本地定制：切换产品/账号时是否禁止启动客户端（设置页可切换）。 */
+/** 本地定制：切换产品/账号时的客户端启动与退出行为（设置页可切换）。 */
 export interface ClientLaunchConfig {
+  /** 切换后不自动拉起官方客户端，默认 true。 */
   no_launch: boolean;
+  /** 切换前写官方退出标记并作废旧账户登录态快照，默认 false。 */
+  logout_on_switch: boolean;
 }
 
 export interface TravelConfig {

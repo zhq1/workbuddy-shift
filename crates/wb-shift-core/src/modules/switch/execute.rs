@@ -453,11 +453,16 @@ pub fn switch_account_with_tasks(
     let previous_live_id = previous_live
         .as_ref()
         .and_then(|live| account::get_str(live, "id"));
+    // 本地定制：切换前是否主动退出当前登录的官方客户端账户（设置页「客户端启动」开关）。
+    // 开启时写 .logged-out 标记并作废旧账户登录态快照，使切回该账户必须重新 OAuth；
+    // 关闭时保持上游行为（存快照、切回免重登）。
+    let logout_on_switch = crate::modules::config::logout_on_switch_enabled();
     // 0.10.4：切走前把客户端当前的 `account` + `auth` 原样存一份（信封不解密）。
     // 信封 live 下 adopt 拿不到 refresh token，但快照就是客户端自己写下的那一代；
     // 切回时原样写回即可，不需要 OAuth，也不会把库里的旧代交给客户端。
     // 失败只降级为 `handoff_pending`（和 0.10.3 一样），不阻断切号。
-    let handoff_captured = previous_live
+    let handoff_captured = !logout_on_switch
+        && previous_live
         .as_ref()
         .filter(|previous| account::get_str(previous, "id") != target_id)
         .is_some_and(
@@ -473,13 +478,15 @@ pub fn switch_account_with_tasks(
             },
         );
     let mut previous_live_verified = false;
-    if let Some(previous) = previous_live
-        .as_ref()
-        .filter(|previous| account::get_str(previous, "id") != target_id)
-    {
-        if let Some(adopted) = credential_owner::adopt_live_credentials(previous) {
-            if account::upsert_account(&adopted).is_ok() {
-                previous_live_verified = true;
+    if !logout_on_switch {
+        if let Some(previous) = previous_live
+            .as_ref()
+            .filter(|previous| account::get_str(previous, "id") != target_id)
+        {
+            if let Some(adopted) = credential_owner::adopt_live_credentials(previous) {
+                if account::upsert_account(&adopted).is_ok() {
+                    previous_live_verified = true;
+                }
             }
         }
     }
@@ -487,6 +494,20 @@ pub fn switch_account_with_tasks(
     // 轮换过，用它覆盖 live 等于把上一代 RT 交给客户端（issue #88 的形态）。此时不写认证
     // 文件，只把所有权记为 official_client 并继续后面的启动/会话步骤。
     let already_logged_in = target_id.is_some() && target_id == previous_live_id;
+    // 本地定制「切换前退出当前登录账户」：在交割新凭据之前写官方退出标记并作废旧账户快照。
+    // 标记存在时客户端视为未登录；随后 write_back_credentials / restore_for_switch 会清掉
+    // 标记并交割新账户凭据，因此不阻断后续流程。空操作切换（目标就是当前 live）不写标记，
+    // 否则没有后续写回来清标记，会把客户端留在未登录态。
+    if logout_on_switch && !already_logged_in {
+        if let Some(previous) = previous_live
+            .as_ref()
+            .filter(|previous| account::get_str(previous, "id") != target_id)
+        {
+            auth_file::mark_logout_for_variant(variant)?;
+            credential_owner::handoff::forget(previous);
+            eprintln!("[switch] 已退出当前登录账户并作废登录态快照");
+        }
+    }
     // **先落所有权意图，再写认证文件**：写回成功后到状态记录之间若进程崩溃，盘上会
     // 出现「live 已交给客户端、owner 仍是 shift」的窗口 —— 下一次续期就会拿旧副本去刷。
     // 先把 target 记为 official_client、切走的 live 账号记为 official_client/handoff_pending，

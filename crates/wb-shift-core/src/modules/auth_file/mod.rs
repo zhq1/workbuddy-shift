@@ -50,6 +50,8 @@ pub(crate) use sync::same_account;
 // 登录态快照恢复也要清退出标记：口径与写回共用一处，避免两套「标记路径」漂移。
 pub(crate) use sync::clear_logout_marker;
 pub(crate) use sync::logout_marker_path;
+// 本地定制「切换前退出当前登录账户」：与清标记共用同一路径口径。
+pub(crate) use sync::mark_logout_for_variant;
 
 #[cfg(test)]
 mod tests {

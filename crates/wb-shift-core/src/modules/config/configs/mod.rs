@@ -59,8 +59,8 @@ pub use token_history::{
 // 客户端安装位置（issue #74 / T12）：四类客户端的手动指定，**仅本机**、不进设置包。
 pub(crate) use client_paths::mutable_client_path;
 pub use client_launch::{
-    default_client_launch_config, load_client_launch_config, no_launch_enabled,
-    save_client_launch_config,
+    default_client_launch_config, load_client_launch_config, logout_on_switch_enabled,
+    no_launch_enabled, save_client_launch_config,
 };
 pub use client_paths::{
     client_path_at, load_client_paths, manual_workbuddy_path, save_client_path,

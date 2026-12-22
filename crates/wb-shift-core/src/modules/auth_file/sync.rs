@@ -450,6 +450,25 @@ pub(super) fn write_account_to_auth_file_at(acc: &Value, path: &Path) -> Result<
     Ok(())
 }
 
+/// 写入官方退出标记（本地定制「切换前退出当前登录账户」用）。
+///
+/// WorkBuddy 优先读退出标记：即使认证文件已有凭据，标记存在时也视为未登录。
+/// 切换流程在交割新凭据之前调用本函数，随后 `write_back_credentials` /
+/// `handoff::restore_for_switch` 会清掉标记，让新账户正常登录。
+pub(crate) fn mark_logout_at(path: &Path) -> Result<(), String> {
+    let marker = logout_marker_path(path);
+    std::fs::write(&marker, "logged-out")
+        .map_err(|error| format!("写入 WorkBuddy 退出标记失败（{}）：{error}", marker.display()))
+}
+
+/// 给档位的所有认证写入目标写退出标记（生产入口）。
+pub(crate) fn mark_logout_for_variant(variant: WbVariant) -> Result<(), String> {
+    for path in variant.auth_file_write_targets() {
+        mark_logout_at(&path)?;
+    }
+    Ok(())
+}
+
 /// 清理官方退出标记；标记不存在视为成功。
 ///
 /// 「换账号写回」与「按登录态快照恢复」共用这一处：客户端先看标记再看凭据，标记留着就

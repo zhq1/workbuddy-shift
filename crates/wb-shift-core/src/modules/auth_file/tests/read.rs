@@ -404,3 +404,26 @@
         assert_eq!(written["auth"]["refreshToken"], envelope);
         assert_eq!(written["auth"]["lastRefreshTime"], json!(recorded));
     }
+
+    /// 本地定制「切换前退出当前登录账户」：写标记 → 交割凭据清标记；仅影响目标档位。
+    #[test]
+    fn logout_marker_write_and_clear_are_scoped_to_target() {
+        for variant in [WbVariant::Cn, WbVariant::Ai] {
+            let dir = TempAuthDir::new();
+            let path = dir.auth_path(variant);
+            let marker = dir.marker_path(variant);
+            let other = match variant {
+                WbVariant::Cn => WbVariant::Ai,
+                WbVariant::Ai => WbVariant::Cn,
+            };
+            let other_marker = dir.marker_path(other);
+
+            mark_logout_at(&path).unwrap();
+            assert!(marker.exists(), "退出标记必须写入");
+            assert!(!other_marker.exists(), "不得影响另一档位");
+
+            clear_logout_marker(&path).unwrap();
+            assert!(!marker.exists(), "交割凭据后必须清掉退出标记");
+            clear_logout_marker(&path).unwrap(); // 幂等
+        }
+    }
