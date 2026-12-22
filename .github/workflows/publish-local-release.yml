@@ -22,6 +22,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Collect artifacts from build runs
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
