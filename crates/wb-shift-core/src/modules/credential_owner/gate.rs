@@ -735,6 +735,30 @@ pub fn client_login_pending(account: &Value) -> bool {
     }
 }
 
+/// 纯函数：按 live 身份与刷新时刻判定用户自登成功并迁移 owner 记录。
+///
+/// 独立出来供单测直接覆盖判定矩阵，避免测试触碰全局 live 认证文件造成跨模块并发污染。
+pub(crate) fn apply_client_login_confirmation(
+    accounts: &mut std::collections::BTreeMap<String, OwnerRecord>,
+    live_identity: Option<&str>,
+    refreshed_at: Option<i64>,
+) -> Option<String> {
+    let (Some(live_identity), Some(refreshed_at)) = (live_identity, refreshed_at) else {
+        return None;
+    };
+    let record = accounts.get_mut(live_identity)?;
+    if record.owner != OwnerState::OfficialClient
+        || record.reason != "needs_client_login"
+        || refreshed_at <= record.updated_at
+    {
+        return None;
+    }
+    record.reason = "active_client".to_string();
+    record.updated_at = now_ms();
+    record.updated_by = "client_login_watch".to_string();
+    Some(live_identity.to_string())
+}
+
 /// 本地定制：检测用户亲自登录成功（官方 live 凭据刷新）→ 标记「正在使用客户端」。
 ///
 /// 判据：live 账号身份匹配待登录记录，且 live 的 `refreshed_at` 严格晚于切换时刻
@@ -764,17 +788,8 @@ pub fn note_client_login_confirmed(variant: WbVariant) -> Result<Option<String>,
     };
     let mut confirmed: Option<String> = None;
     store::update_owner_file(|accounts| {
-        if let Some(record) = accounts.get_mut(&live_identity) {
-            if record.owner == OwnerState::OfficialClient
-                && record.reason == "needs_client_login"
-                && refreshed_at > record.updated_at
-            {
-                record.reason = "active_client".to_string();
-                record.updated_at = now_ms();
-                record.updated_by = "client_login_watch".to_string();
-                confirmed = Some(live_identity.clone());
-            }
-        }
+        confirmed =
+            apply_client_login_confirmation(accounts, Some(&live_identity), Some(refreshed_at));
     })
     .map_err(|e| e.to_string())?;
     Ok(confirmed)

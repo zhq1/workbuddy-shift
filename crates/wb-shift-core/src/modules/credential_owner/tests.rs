@@ -675,9 +675,9 @@ fn live_auth_body(uid: &str, access_token: Value, refresh_token: Value) -> Strin
     .expect("序列化 live 认证文件")
 }
 
-/// 本地定制：旧账户退出 → 新账户待客户端登录 → 用户自登凭据刷新 → 正在使用客户端（只读）。
+/// 本地定制：旧账户退出、新账户待客户端登录且凭据只读（零全局 live 文件依赖）。
 #[tokio::test]
-async fn client_login_state_transitions_from_logout_to_active_readonly() {
+async fn client_logout_and_login_pending_states_are_readonly() {
     let _env = lock_env().await;
     let sandbox = Sandbox::new("client-login-state");
     let previous = shift_account("acc-old", "rt-old");
@@ -705,55 +705,95 @@ async fn client_login_state_transitions_from_logout_to_active_readonly() {
         ),
         "待登录态不得放行 RT"
     );
-
-    let now = crate::modules::config::now_ms();
-    write_live_auth(&format!(
-        r#"{{"account":{{"uid":"{}"}},"auth":{{"lastRefreshTime":{now}}}}}"#,
-        crate::modules::account::get_str(&target, "uid").unwrap_or_default()
-    ));
-    let confirmed =
-        note_client_login_confirmed(crate::modules::variant::WbVariant::Cn).expect("检测用户自登");
-    let target_identity = store::account_key(&target).expect("目标账号键");
-    assert_eq!(confirmed.as_deref(), Some(target_identity.as_str()));
-    assert!(!client_login_pending(&target));
-    match store::read_owner_file() {
-        store::OwnerFileState::Loaded(accounts) => {
-            let record = accounts.get(&target_identity).expect("目标账户记录");
-            assert_eq!(record.owner, OwnerState::OfficialClient);
-            assert_eq!(record.reason, "active_client");
-        }
-        other => panic!("owner 文件不可读：{other:?}"),
-    }
     assert!(
         matches!(
-            gate(&target, RefreshTrigger::Keepalive),
+            gate(&previous, RefreshTrigger::Keepalive),
             RtGateDecision::Block(_)
         ),
-        "登录成功后凭据只读，不得放行 RT"
+        "已退出旧账户不得放行 RT"
     );
 }
 
-/// `.logged-out` 存在时不确认登录成功。
-#[tokio::test]
-async fn client_login_confirmed_skips_while_logged_out_marker_exists() {
-    let _env = lock_env().await;
-    let sandbox = Sandbox::new("client-login-marker");
-    let target = shift_account("acc-marker", "rt-marker");
-    sandbox.account(&target);
-    note_client_login_pending(&target).expect("记录待客户端登录");
-
-    let now = crate::modules::config::now_ms();
-    write_live_auth(&format!(
-        r#"{{"account":{{"uid":"{}"}},"auth":{{"lastRefreshTime":{now}}}}}"#,
-        crate::modules::account::get_str(&target, "uid").unwrap_or_default()
-    ));
-    let marker = crate::modules::auth_file::logout_marker_path(
-        &crate::modules::variant::WbVariant::Cn.auth_file_path(),
+/// 纯函数判定矩阵：身份匹配 + 刷新时刻严格前进才迁移为「正在使用客户端（只读）」。
+#[test]
+fn client_login_confirmation_requires_matching_identity_and_newer_refresh() {
+    use std::collections::BTreeMap;
+    let target = shift_account("acc-new", "rt-new");
+    let identity = store::account_key(&target).expect("目标账号键");
+    let mut accounts = BTreeMap::new();
+    accounts.insert(
+        identity.clone(),
+        OwnerRecord {
+            owner: OwnerState::OfficialClient,
+            generation: 1,
+            fingerprint: fingerprint(&target),
+            updated_at: 1_000,
+            updated_by: "switch".to_string(),
+            reason: "needs_client_login".to_string(),
+            rt_jti_prefix: String::new(),
+        },
     );
-    std::fs::write(&marker, b"").expect("写退出标记");
 
-    let confirmed =
-        note_client_login_confirmed(crate::modules::variant::WbVariant::Cn).expect("检测用户自登");
-    assert_eq!(confirmed, None);
-    assert!(client_login_pending(&target));
+    assert_eq!(
+        super::gate::apply_client_login_confirmation(&mut accounts, None, Some(2_000)),
+        None
+    );
+    assert_eq!(
+        super::gate::apply_client_login_confirmation(&mut accounts, Some("acc-other"), Some(2_000)),
+        None
+    );
+    assert_eq!(
+        super::gate::apply_client_login_confirmation(&mut accounts, Some(&identity), Some(1_000)),
+        None,
+        "刷新时刻未前进不得确认登录"
+    );
+    assert_eq!(
+        super::gate::apply_client_login_confirmation(&mut accounts, Some(&identity), Some(2_000)),
+        Some(identity.clone())
+    );
+    let record = accounts.get(&identity).expect("目标账户记录");
+    assert_eq!(record.owner, OwnerState::OfficialClient);
+    assert_eq!(record.reason, "active_client");
+    assert_eq!(
+        super::gate::apply_client_login_confirmation(&mut accounts, Some(&identity), Some(3_000)),
+        None,
+        "已确认态不得重复迁移"
+    );
+}
+
+/// 非待登录态（shift / revoked / handoff_pending）不得被确认路径改写。
+#[test]
+fn client_login_confirmation_ignores_other_owner_states() {
+    use std::collections::BTreeMap;
+    let target = shift_account("acc-other", "rt-other");
+    let identity = store::account_key(&target).expect("账号键");
+    for owner in [
+        OwnerState::Shift,
+        OwnerState::Revoked,
+        OwnerState::HandoffPending,
+        OwnerState::Unknown,
+    ] {
+        let mut accounts = BTreeMap::new();
+        accounts.insert(
+            identity.clone(),
+            OwnerRecord {
+                owner,
+                generation: 1,
+                fingerprint: fingerprint(&target),
+                updated_at: 1_000,
+                updated_by: "test".to_string(),
+                reason: "needs_client_login".to_string(),
+                rt_jti_prefix: String::new(),
+            },
+        );
+        assert_eq!(
+            super::gate::apply_client_login_confirmation(
+                &mut accounts,
+                Some(&identity),
+                Some(2_000)
+            ),
+            None
+        );
+        assert_eq!(accounts.get(&identity).expect("记录").owner, owner);
+    }
 }
