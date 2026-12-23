@@ -371,6 +371,8 @@ export interface SwitchResult {
   needsRelogin?: boolean;
   /** 需要重新登录的目标账户显示名。 */
   reloginAccount?: string;
+  /** 退出重登方式：kill_clear（强退并清除凭据，默认）/ click_logout（点击官方退出按钮）。 */
+  reloginMode?: "kill_clear" | "click_logout";
   /** 自动点击官方客户端「退出登录」按钮是否成功。 */
   clientLogoutClicked?: boolean;
   /** 自动点击退出按钮失败时的可读原因（需用户手动在客户端退出）。 */

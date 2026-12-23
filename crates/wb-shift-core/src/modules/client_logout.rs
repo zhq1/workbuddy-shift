@@ -6,18 +6,20 @@
 //! 入口把这份临时登录态真正退出，再由用户亲自发起登录；只有用户自登后凭据刷新才算成功。
 //!
 //! 实现口径（WorkBuddy 5.13.2 实测，三步缺一不可）：
-//! - macOS：`osascript` + System Events 按 bundle id 定位进程，
-//!   1) 找左下角账户入口（头像 / 设置）并点击，展开账户菜单；
-//!   2) 在菜单里点「退出登录 / 退出账号 / 登出 / Log Out / Sign Out」；
-//!   3) 等「确认退出登录？」弹窗出现，点其中的红色「退出登录」按钮。
-//!   需要「辅助功能」授权（系统设置 → 隐私与安全性 → 辅助功能 → 勾选 WorkBuddy Shift）；
-//!   找不到按钮或授权失败时返回可读错误，绝不静默假装成功。
-//! - Windows：PowerShell + UIAutomation 按进程名找窗口，执行同样的三步 Invoke。
-//! - 其它平台：明确返回不支持。
+//! 1. 点左下角账户入口（AX 角色为 `AXPopUpButton`，名称含账号名；不是 AXButton）；
+//! 2. 点弹出菜单最后一行「退出登录」（菜单未暴露到 AX 树，用入口相对坐标）；
+//! 3. 等「确认退出登录？」弹窗，按红色按钮像素质心点击（弹窗文本/按钮同样未暴露到 AX 树）。
+//!
+//! macOS 用内联 Swift（ApplicationServices + CGEvent + CoreGraphics，零临时文件）实现；
+//! 需要「辅助功能」授权（系统设置 → 隐私与安全性 → 辅助功能 → 勾选 WorkBuddy Shift）。
+//! 找不到按钮或授权失败时返回可读错误，绝不静默假装成功。
+//!
+//! Windows：PowerShell + UIAutomation 按进程名找窗口，执行同样的三步 Invoke。
+//! 其它平台：明确返回不支持。
 //!
 //! 不拦「关闭进程」，不改变任何凭据文件；本模块只做 UI 点击，状态迁移由调用方负责。
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(target_os = "windows")]
 use crate::modules::process::run_cmd_timeout;
 use crate::modules::variant::WbVariant;
 
@@ -48,19 +50,15 @@ pub fn click_client_logout(variant: WbVariant, account_hint: Option<&str>) -> Re
     }
 }
 
-/// 转义 AppleScript 字符串字面量（只会出现在提示关键词里，仍须防引号注入）。
 #[cfg(target_os = "macos")]
-fn escape_applescript(text: &str) -> String {
-    text.replace('\\', "\\\\").replace('"', "\\\"")
-}
-
-#[cfg(target_os = "macos")]
-fn macos_permission_error(stderr: &str) -> Option<String> {
-    let lower = stderr.to_ascii_lowercase();
+fn macos_permission_error(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
     if lower.contains("10004")
         || lower.contains("权限违例")
         || lower.contains("not authorized")
         || lower.contains("not allowed")
+        || lower.contains("assistive access")
+        || lower.contains("-1719")
         || lower.contains("-25211")
         || lower.contains("apidisabled")
     {
@@ -69,177 +67,179 @@ fn macos_permission_error(stderr: &str) -> Option<String> {
     None
 }
 
-/// 生成 macOS 三步退出登录 AppleScript（独立出来供语法回归测试）。
+/// 内联 Swift 脚本：经 stdin 交给 `swift -`，不在磁盘落任何临时文件。
 #[cfg(target_os = "macos")]
-fn macos_logout_script(bundle_id: &str, hint: &str) -> String {
-    format!(
-        r#"with timeout of 85 seconds
-    tell application "System Events"
-        set targetProc to first process whose bundle identifier is "{bundle_id}"
-        set frontmost of targetProc to true
-        delay 0.4
-        if (count of windows of targetProc) is 0 then return "ERR:未找到官方客户端窗口"
-        set targetWin to item 1 of windows of targetProc
-        set winPos to position of targetWin
-        set winSize to size of targetWin
-        set wx to item 1 of winPos
-        set wy to item 2 of winPos
-        set ww to item 1 of winSize
-        set wh to item 2 of winSize
-        set kLogout to {{"退出登录", "退出账号", "登出", "Log Out", "Sign Out"}}
-        set kHint to {{"账号", "账户", "设置", "头像", "用户", "account", "profile", "settings", "avatar", "{hint}"}}
+fn macos_swift_script() -> &'static str {
+    r#"import ApplicationServices
+import AppKit
+import CoreGraphics
+import Foundation
 
-        -- 阶段 0：若菜单已经展开，直接点「退出登录」
-        set logoutRef to missing value
-        set logoutName to ""
-        set candidates to (every UI element of entire contents of targetWin whose (role is "AXButton" or role is "AXMenuItem"))
-        repeat with el in candidates
-            try
-                set n to name of el
-                if n is missing value then set n to description of el
-                if n is not missing value then
-                    repeat with k in kLogout
-                        if n contains k then
-                            set logoutRef to el
-                            set logoutName to n
-                            exit repeat
-                        end if
-                    end repeat
-                end if
-            end try
-            if logoutRef is not missing value then exit repeat
-        end repeat
+func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
+    var v: AnyObject?
+    guard AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success else { return nil }
+    return v
+}
+func str(_ el: AXUIElement, _ name: String) -> String { (attr(el, name) as? String) ?? "" }
+func click(_ x: CGFloat, _ y: CGFloat) {
+    let p = CGPoint(x: x, y: y)
+    CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+    usleep(80_000)
+    CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+}
+func esc() {
+    CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)?.post(tap: .cghidEventTap)
+    CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false)?.post(tap: .cghidEventTap)
+}
+func redButton(in rect: CGRect) -> (CGFloat, CGFloat, Int)? {
+    guard let cg = CGDisplayCreateImage(CGMainDisplayID()) else { return nil }
+    let ptr = CFDataGetBytePtr(cg.dataProvider!.data)!, bpr = cg.bytesPerRow
+    var sx = 0.0, sy = 0.0, n = 0
+    for y in max(0, Int(rect.minY))..<min(cg.height, Int(rect.maxY)) {
+        let row = ptr + y * bpr
+        for x in max(0, Int(rect.minX))..<min(cg.width, Int(rect.maxX)) {
+            let p = row + x * 4
+            // CGDisplayCreateImage 像素序 BGRA
+            let r = Int(p[2]), g = Int(p[1]), b = Int(p[0])
+            if r > 210 && g < 130 && b < 130 && r - g > 90 && r - b > 90 {
+                sx += CGFloat(x); sy += CGFloat(y); n += 1
+            }
+        }
+    }
+    return n > 500 ? (sx / CGFloat(n), sy / CGFloat(n), n) : nil
+}
+func findTrigger(_ el: AXUIElement, _ hint: String, _ depth: Int = 0) -> AXUIElement? {
+    if depth > 16 { return nil }
+    let role = str(el, kAXRoleAttribute)
+    let title = str(el, kAXTitleAttribute)
+    let desc = str(el, kAXDescriptionAttribute)
+    if role == "AXPopUpButton" &&
+        ((!hint.isEmpty && (title.contains(hint) || desc.contains(hint))) ||
+         title.contains("账号") || title.contains("账户")) {
+        return el
+    }
+    if let kids = attr(el, kAXChildrenAttribute) as? [AXUIElement] {
+        for k in kids { if let hit = findTrigger(k, hint, depth + 1) { return hit } }
+    }
+    return nil
+}
 
-        if logoutRef is missing value then
-            -- 阶段 1：点左下角账户入口（头像 / 设置）
-            set triggerRef to missing value
-            set bestScore to -1
-            set allButtons to (every UI element of entire contents of targetWin whose role is "AXButton")
-            repeat with el in allButtons
-                try
-                    set p to position of el
-                    set bx to item 1 of p
-                    set byPos to item 2 of p
-                    if bx >= wx - 5 and bx <= wx + 300 and byPos >= wy + wh - 120 and byPos <= wy + wh + 5 then
-                        set txt to ""
-                        try
-                            set n0 to name of el
-                            if n0 is not missing value then set txt to n0
-                        end try
-                        try
-                            set d0 to description of el
-                            if d0 is not missing value then set txt to txt & " " & d0
-                        end try
-                        set score to 0
-                        repeat with h in kHint
-                            if h is not "" and txt contains h then set score to 1
-                        end repeat
-                        if score > bestScore then
-                            set bestScore to score
-                            set triggerRef to el
-                        end if
-                    end if
-                end try
-            end repeat
-            if triggerRef is missing value then return "ERR:未找到左下角账户入口（头像/设置）"
-            click triggerRef
+let bundleId = CommandLine.arguments[1]
+let hint = CommandLine.arguments[2]
+guard let proc = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleId }) else {
+    print("ERR:官方客户端未运行"); exit(0)
+}
+proc.activate(options: [])
+usleep(350_000)
+let axApp = AXUIElementCreateApplication(proc.processIdentifier)
+_ = AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, true as CFTypeRef)
+usleep(300_000)
+let wins = attr(axApp, kAXWindowsAttribute) as? [AXUIElement] ?? []
+guard let win = wins.first else { print("ERR:未找到官方客户端窗口"); exit(0) }
+var wp = CGPoint.zero, ws = CGSize.zero
+if let v = attr(win, kAXPositionAttribute) { AXValueGetValue(v as! AXValue, .cgPoint, &wp) }
+if let v = attr(win, kAXSizeAttribute) { AXValueGetValue(v as! AXValue, .cgSize, &ws) }
+guard ws.width > 400 && ws.height > 300 else { print("ERR:官方客户端窗口尺寸异常"); exit(0) }
 
-            -- 阶段 2：轮询账户菜单里的「退出登录」
-            repeat 12 times
-                delay 0.3
-                set candidates to (every UI element of entire contents of targetWin whose (role is "AXButton" or role is "AXMenuItem"))
-                repeat with el in candidates
-                    try
-                        set n to name of el
-                        if n is missing value then set n to description of el
-                        if n is not missing value then
-                            repeat with k in kLogout
-                                if n contains k then
-                                    set logoutRef to el
-                                    set logoutName to n
-                                    exit repeat
-                                end if
-                            end repeat
-                        end if
-                    end try
-                    if logoutRef is not missing value then exit repeat
-                end repeat
-                if logoutRef is not missing value then exit repeat
-            end repeat
-            if logoutRef is missing value then return "ERR:展开账户菜单后未找到「退出登录」"
-        end if
+// 清掉可能残留的菜单，确保后续点击从确定的初始态开始
+esc()
+usleep(250_000)
 
-        click logoutRef
+// 1) 左下角账户入口：AXPopUpButton（5.13.2 实测名称形如 "zhq zhq"），失败则用窗口相对坐标兜底
+var tx = wp.x + 99, ty = wp.y + ws.height - 28
+if let t = findTrigger(axApp, hint),
+   let pv = attr(t, kAXPositionAttribute), let sv = attr(t, kAXSizeAttribute) {
+    var p = CGPoint.zero, s = CGSize.zero
+    AXValueGetValue(pv as! AXValue, .cgPoint, &p)
+    AXValueGetValue(sv as! AXValue, .cgSize, &s)
+    if p.x >= wp.x - 5 && p.x <= wp.x + 300 && p.y >= wp.y + ws.height - 120 && p.y <= wp.y + ws.height + 5 {
+        tx = p.x + s.width / 2; ty = p.y + s.height / 2
+    }
+}
+click(tx, ty)
+usleep(1_100_000)
 
-        -- 阶段 3：等「确认退出登录？」弹窗并点红色「退出登录」
-        set confirmRef to missing value
-        repeat 12 times
-            delay 0.35
-            set dialogTexts to (every UI element of entire contents of targetWin whose role is "AXStaticText")
-            set hasConfirm to false
-            repeat with t in dialogTexts
-                try
-                    set v to value of t
-                    if v is not missing value then
-                        if v contains "确认退出登录" or v contains "确认登出" or v contains "Confirm Log Out" or v contains "Log out of" then
-                            set hasConfirm to true
-                            exit repeat
-                        end if
-                    end if
-                end try
-            end repeat
-            if hasConfirm then
-                set confirmButtons to (every UI element of entire contents of targetWin whose role is "AXButton")
-                repeat with el in confirmButtons
-                    try
-                        set n to name of el
-                        if n is missing value then set n to description of el
-                        if n is not missing value then
-                            repeat with k in kLogout
-                                if n contains k then
-                                    set confirmRef to el
-                                    exit repeat
-                                end if
-                            end repeat
-                        end if
-                    end try
-                    if confirmRef is not missing value then exit repeat
-                end repeat
-                if confirmRef is not missing value then exit repeat
-            end if
-        end repeat
-        if confirmRef is missing value then return "ERR:未找到「确认退出登录」弹窗中的退出登录按钮"
-        click confirmRef
-        return logoutName & "（已确认）"
-    end tell
-end timeout
-"#,
-        bundle_id = bundle_id,
-        hint = hint
-    )
+// 2) 账户菜单最后一行「退出登录」（菜单未暴露到 AX 树，用入口中心相对偏移）
+click(tx - 38, ty - 61)
+usleep(1_100_000)
+
+// 3) 「确认退出登录？」弹窗中的红色按钮：像素质心定位，不依赖按钮文案
+let search = CGRect(x: wp.x + ws.width * 0.35, y: wp.y + ws.height * 0.3,
+                    width: ws.width * 0.5, height: ws.height * 0.45)
+guard let red = redButton(in: search) else {
+    esc()
+    print("ERR:未找到「确认退出登录」弹窗中的红色退出登录按钮")
+    exit(0)
+}
+click(red.0, red.1)
+usleep(400_000)
+print("OK:退出登录（已确认）")
+"#
+}
+
+/// 经 stdin 执行 Swift 脚本并回收输出（含超时）。
+#[cfg(target_os = "macos")]
+fn run_swift_stdin(script: &str, args: &[&str], timeout_secs: u64) -> Option<std::process::Output> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut child = Command::new("swift")
+        .arg("-")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // 写入失败说明 swift 已退出，交由后续 try_wait 读取错误输出。
+        let _ = stdin.write_all(script.as_bytes());
+    }
+    let mut stdout = child.stdout.take()?;
+    let mut stderr = child.stderr.take()?;
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout, &mut buf);
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stderr, &mut buf);
+        buf
+    });
+    let deadline = Instant::now() + Duration::from_secs(timeout_secs);
+    while child.try_wait().ok().flatten().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let status = child.wait().ok()?;
+    Some(std::process::Output {
+        status,
+        stdout: out_reader.join().unwrap_or_default(),
+        stderr: err_reader.join().unwrap_or_default(),
+    })
 }
 
 #[cfg(target_os = "macos")]
 fn click_macos(variant: WbVariant, account_hint: Option<&str>) -> Result<String, String> {
-    let script = macos_logout_script(
-        variant.macos_bundle_id(),
-        &escape_applescript(account_hint.unwrap_or("")),
-    );
-    let output = run_cmd_timeout("osascript", &["-e", script.as_str()], 90)
+    let bundle_id = variant.macos_bundle_id();
+    let hint = account_hint.unwrap_or("");
+    let output = run_swift_stdin(macos_swift_script(), &[bundle_id, hint], 120)
         .ok_or_else(|| "调用官方客户端退出按钮超时（需系统辅助功能授权）".to_string())?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        if let Some(hint) = macos_permission_error(&stderr) {
-            return Err(hint);
+        if let Some(h) = macos_permission_error(&stderr) {
+            return Err(h);
         }
         return Err(format!(
             "调用官方客户端退出按钮失败（请检查系统辅助功能授权，或在客户端手动退出登录）：{}",
-            if stderr.is_empty() {
-                "未知错误"
-            } else {
-                &stderr
-            }
+            if stderr.is_empty() { "未知错误" } else { &stderr }
         ));
     }
     if let Some(reason) = stdout.strip_prefix("ERR:") {
@@ -247,10 +247,10 @@ fn click_macos(variant: WbVariant, account_hint: Option<&str>) -> Result<String,
             "自动退出登录未完成：{reason}；请在官方客户端左下角点击账户头像 →「退出登录」→ 确认退出"
         ));
     }
-    if stdout.is_empty() {
-        return Err("未在官方客户端界面找到「退出登录」按钮，请在客户端手动退出登录".to_string());
+    if let Some(label) = stdout.strip_prefix("OK:") {
+        return Ok(label.to_string());
     }
-    Ok(stdout)
+    Err("未在官方客户端界面找到「退出登录」按钮，请在客户端手动退出登录".to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -358,11 +358,7 @@ Write-Output ($hit + '（已确认）')
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(format!(
             "调用官方客户端退出按钮失败，请在客户端手动退出登录：{}",
-            if stderr.is_empty() {
-                "未知错误"
-            } else {
-                &stderr
-            }
+            if stderr.is_empty() { "未知错误" } else { &stderr }
         ));
     }
     if let Some(reason) = stdout.strip_prefix("ERR:") {
@@ -415,26 +411,22 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn applescript_hint_escapes_quotes() {
-        assert_eq!(escape_applescript("a\"b\\c"), "a\\\"b\\\\c");
+    fn swift_script_contains_three_steps_and_trigger_role() {
+        let script = macos_swift_script();
+        assert!(script.contains("AXPopUpButton"));
+        assert!(script.contains("AXEnhancedUserInterface"));
+        assert!(script.contains("CGDisplayCreateImage"));
+        assert!(script.contains("ERR:未找到「确认退出登录」弹窗中的红色退出登录按钮"));
     }
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn applescript_parses_without_syntax_error() {
-        // 用不存在的 bundle id 让脚本停在「找不到进程」而不是真正点击 UI；
-        // 目的是把 AppleScript 保留字（如 by）等语法错误挡在 CI 之前。
-        let script = macos_logout_script("com.example.nonexistent.client", "zhq");
-        let output = std::process::Command::new("osascript")
-            .arg("-e")
-            .arg(&script)
-            .output()
-            .expect("osascript 应存在");
+    fn swift_script_compiles() {
+        let output = run_swift_stdin(macos_swift_script(), &["com.example.nonexistent.client", "zhq"], 120)
+            .expect("swift 应可用");
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !stderr.contains("syntax error") && !stderr.contains("语法错误") && !stderr.contains("-2741"),
-            "AppleScript 语法错误：{stderr}"
-        );
+        assert!(stdout.starts_with("ERR:官方客户端未运行"), "stderr={stderr}");
     }
 
     #[cfg(target_os = "windows")]

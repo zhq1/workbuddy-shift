@@ -131,11 +131,14 @@ export function notifySwitchResult({
   // 已调用官方退出按钮清掉；必须醒目提示目标账户需要用户亲自发起登录。
   if (res.needsRelogin) {
     const targetName = res.reloginAccount || nickname;
-    const logoutHint = res.clientLogoutClicked
-      ? "已调用官方客户端退出按钮"
-      : res.clientLogoutError
-        ? `自动退出失败（${res.clientLogoutError}），请先在官方客户端手动点击「退出登录」`
-        : "请在官方客户端手动点击「退出登录」";
+    const logoutHint =
+      res.reloginMode === "kill_clear"
+        ? "已强退官方客户端并清除新账户凭据，客户端已重新打开"
+        : res.clientLogoutClicked
+          ? "已调用官方客户端退出按钮"
+          : res.clientLogoutError
+            ? `自动退出失败（${res.clientLogoutError}），请先在官方客户端手动点击「退出登录」`
+            : "请在官方客户端手动点击「退出登录」";
     const reloginDesc = `原账户已退出，当前切入「${targetName}」需要登录客户端；${logoutHint}。请自己发起登录，登录成功后凭据刷新才算成功，此后凭据只读不可写。`;
     toast.success(`已退出原账户，当前切入「${targetName}」`, {
       description: parts.length ? `${reloginDesc} ${parts.join("；")}` : reloginDesc,

@@ -107,12 +107,17 @@ export interface CheckinResult extends CheckinActivity {
   message?: string;
 }
 
+/** 本地定制：退出重登方式（设置页下拉框选项，默认 kill_clear）。 */
+export type ReloginMode = "kill_clear" | "click_logout";
+
 /** 本地定制：切换产品/账号时的客户端启动与退出行为（设置页可切换）。 */
 export interface ClientLaunchConfig {
-  /** 切换后不自动拉起官方客户端，默认 true。 */
+  /** 切换后不自动拉起官方客户端，默认 false。 */
   no_launch: boolean;
-  /** 切换前写官方退出标记并作废旧账户登录态快照，默认 false。 */
+  /** 切换后是否需要用户重新登录，默认 true。 */
   logout_on_switch: boolean;
+  /** 退出重登方式：默认 kill_clear（强退并清除凭据后重开），click_logout 为点击官方退出按钮。 */
+  relogin_mode: ReloginMode;
 }
 
 export interface TravelConfig {

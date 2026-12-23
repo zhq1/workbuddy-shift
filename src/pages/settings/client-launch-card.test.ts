@@ -2,22 +2,32 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { ClientLaunchCard, mergeClientLaunchConfig } from "./client-launch-card";
+import type { ClientLaunchConfig } from "@/lib/types";
+
+import {
+  ClientLaunchCard,
+  configFromReloginSelection,
+  mergeClientLaunchConfig,
+  reloginSelectionOf,
+  RELOGIN_SELECTION_LABELS,
+} from "./client-launch-card";
 
 /**
- * 本地定制「客户端启动」双开关的静态渲染与合并逻辑。
- * 环境为 node + renderToStaticMarkup（无 jsdom），因此只断言渲染出的两个开关
- * 与纯函数合并结果；点击/保存/失败回滚由交互层实现，见 onToggle。
+ * 本地定制「客户端启动」开关 + 退出方式下拉框的静态渲染与纯函数映射。
+ * 环境为 node + renderToStaticMarkup（无 jsdom），因此只断言渲染结果与纯函数；
+ * 选择/保存/失败回滚由交互层实现，见 onToggle。
  */
-describe("ClientLaunchCard 双开关", () => {
-  it("渲染两个独立开关，默认自动打开客户端 + 默认退出重登", () => {
+describe("ClientLaunchCard 开关 + 退出方式下拉框", () => {
+  it("渲染自动打开开关与退出方式下拉框，默认强退并清除凭据", () => {
     const html = renderToStaticMarkup(createElement(ClientLaunchCard));
     expect(html).toContain('aria-label="切换产品后自动打开客户端"');
     expect(html).toContain('aria-label="切换产品后自动退出账户并重新登录"');
-    expect(html).toContain("切换产品后自动退出账户并重新登录");
     expect(html).toContain('id="client-launch-no-launch"');
-    expect(html).toContain('id="client-launch-logout-on-switch"');
+    expect(html).toContain('id="client-launch-relogin-mode"');
     expect(html).toContain('aria-checked="true"');
+    // 下拉选项由 Radix 在展开时渲染，静态 SSR 只断言默认选中的说明文案
+    expect(html).toContain("强退客户端、清除新账户凭据");
+    expect(html).toContain("清除新账户凭据并重新打开");
   });
 
   it("本地定制徽标与高亮独立区分，文案含重新登录口径", () => {
@@ -29,16 +39,63 @@ describe("ClientLaunchCard 双开关", () => {
     expect(html).not.toContain("再交割新账户凭据");
   });
 
+  it("三档下拉选项文案齐全", () => {
+    expect(Object.keys(RELOGIN_SELECTION_LABELS)).toEqual([
+      "kill_clear",
+      "click_logout",
+      "off",
+    ]);
+    expect(RELOGIN_SELECTION_LABELS.kill_clear).toContain("默认");
+    expect(RELOGIN_SELECTION_LABELS.click_logout).toContain("点击官方退出登录");
+    expect(RELOGIN_SELECTION_LABELS.off).toContain("关闭");
+  });
+
+  it("配置与下拉框选中值双向映射（含旧配置无 relogin_mode）", () => {
+    const base: ClientLaunchConfig = {
+      no_launch: false,
+      logout_on_switch: true,
+      relogin_mode: "kill_clear",
+    };
+    expect(reloginSelectionOf(base)).toBe("kill_clear");
+    expect(reloginSelectionOf(null)).toBe("kill_clear");
+    expect(reloginSelectionOf({ ...base, relogin_mode: "click_logout" })).toBe("click_logout");
+    expect(reloginSelectionOf({ ...base, logout_on_switch: false })).toBe("off");
+
+    expect(configFromReloginSelection(base, "click_logout")).toEqual({
+      no_launch: false,
+      logout_on_switch: true,
+      relogin_mode: "click_logout",
+    });
+    expect(configFromReloginSelection(base, "off")).toEqual({
+      no_launch: false,
+      logout_on_switch: false,
+      relogin_mode: "kill_clear",
+    });
+    expect(configFromReloginSelection({ ...base, logout_on_switch: false }, "kill_clear")).toEqual(
+      base,
+    );
+  });
+
   it("合并单项改动保留另一字段", () => {
-    const base = { no_launch: true, logout_on_switch: false };
+    const base: ClientLaunchConfig = {
+      no_launch: true,
+      logout_on_switch: false,
+      relogin_mode: "kill_clear",
+    };
     expect(mergeClientLaunchConfig(base, { logout_on_switch: true })).toEqual({
       no_launch: true,
       logout_on_switch: true,
+      relogin_mode: "kill_clear",
     });
     expect(mergeClientLaunchConfig(base, { no_launch: false })).toEqual({
       no_launch: false,
       logout_on_switch: false,
+      relogin_mode: "kill_clear",
     });
-    expect(base).toEqual({ no_launch: true, logout_on_switch: false });
+    expect(base).toEqual({
+      no_launch: true,
+      logout_on_switch: false,
+      relogin_mode: "kill_clear",
+    });
   });
 });

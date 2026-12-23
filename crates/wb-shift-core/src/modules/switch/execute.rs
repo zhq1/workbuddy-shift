@@ -585,6 +585,7 @@ pub fn switch_account_with_tasks(
     }
     let mut client_logout_clicked = false;
     let mut client_logout_error: Option<String> = None;
+    let relogin_mode = crate::modules::config::relogin_mode();
     if restart {
         // `launch_workbuddy` 内部受「切换产品时不启动客户端」开关约束。
         progress(if relogin_on_switch {
@@ -594,24 +595,46 @@ pub fn switch_account_with_tasks(
         });
         launch_workbuddy(variant, Some(&progress))?;
         if relogin_on_switch {
-            // 替入凭据的登录态不可信（几分钟就会被强退）：调用官方客户端自身的「退出登录」
-            // 按钮退出该账户，然后让用户亲自发起登录。失败不谎报，记录原因供界面提示。
-            progress("正在调用官方客户端退出登录…");
-            match crate::modules::client_logout::click_client_logout(
-                variant,
-                Some(&account::account_display_name(&acc)),
-            ) {
-                Ok(label) => {
-                    client_logout_clicked = true;
-                    eprintln!("[switch] 已点击官方客户端退出按钮：{label}");
+            match relogin_mode {
+                // 默认模式：等客户端稳定后强退客户端 → 清除新账户凭据 → 重开客户端让用户手动登录。
+                // 不依赖辅助功能授权与客户端 UI 文案，彻底避免替入凭据被服务端强退的假登录态。
+                crate::modules::config::ReloginMode::KillAndClear => {
+                    progress("等待官方客户端稳定…");
+                    #[cfg(not(test))]
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    progress("正在强退官方客户端并清除新账户凭据…");
+                    if let Err(error) = close_workbuddy(variant, 10) {
+                        eprintln!("[switch] 强退官方客户端失败（仍继续清除凭据）：{error}");
+                    }
+                    if let Err(error) = auth_file::clear_credentials_for_variant(variant) {
+                        return Err(format!("无法清除新账户凭据（已暂停切换）：{error}"));
+                    }
+                    // 清除后重写基线：只有用户亲自登录带来的凭据刷新才算「登录成功」。
+                    let _ = credential_owner::note_client_login_pending(&acc);
+                    progress("正在重新打开客户端，请手动登录…");
+                    launch_workbuddy(variant, None)?;
                 }
-                Err(error) => {
-                    client_logout_error = Some(error.clone());
-                    eprintln!("[switch] 自动点击退出按钮失败：{error}");
+                // 可选模式：替入凭据的登录态不可信，调用官方客户端自身的「退出登录」按钮退出该账户。
+                // 失败不谎报，记录原因供界面提示。
+                crate::modules::config::ReloginMode::ClickLogout => {
+                    progress("正在调用官方客户端退出登录…");
+                    match crate::modules::client_logout::click_client_logout(
+                        variant,
+                        Some(&account::account_display_name(&acc)),
+                    ) {
+                        Ok(label) => {
+                            client_logout_clicked = true;
+                            eprintln!("[switch] 已点击官方客户端退出按钮：{label}");
+                        }
+                        Err(error) => {
+                            client_logout_error = Some(error.clone());
+                            eprintln!("[switch] 自动点击退出按钮失败：{error}");
+                        }
+                    }
+                    // 点击后重写基线：只有此后用户亲自登录带来的凭据刷新才算「登录成功」。
+                    let _ = credential_owner::note_client_login_pending(&acc);
                 }
             }
-            // 点击后重写基线：只有此后用户亲自登录带来的凭据刷新才算「登录成功」。
-            let _ = credential_owner::note_client_login_pending(&acc);
         }
     }
     progress(if relogin_on_switch {
@@ -639,6 +662,7 @@ pub fn switch_account_with_tasks(
     if relogin_on_switch {
         result["needsRelogin"] = json!(true);
         result["reloginAccount"] = json!(account::account_display_name(&acc));
+        result["reloginMode"] = json!(relogin_mode.as_str());
         result["clientLogoutClicked"] = json!(client_logout_clicked);
         if let Some(error) = client_logout_error {
             result["clientLogoutError"] = json!(error);

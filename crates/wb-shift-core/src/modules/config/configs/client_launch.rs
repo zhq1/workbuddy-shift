@@ -1,21 +1,55 @@
 //! 本地定制：切换产品/账号时的客户端启动与退出重登行为（设置页可切换）。
 //!
-//! 配置文件 `client_launch_config.json` 含两个布尔字段：
+//! 配置文件 `client_launch_config.json` 含三个字段：
 //! - `no_launch`：默认 `false`（恢复作者原逻辑：关闭 → 刷新状态 → 启动客户端）；
 //!   设为 `true` 时仅刷新状态、不自动拉起官方客户端。
-//! - `logout_on_switch`：默认 `true`（切换前真正退出旧账户、刷新 Shift 状态，
-//!   同时作废新账户凭据，客户端打开即登录页；是否打开受 `no_launch` 约束）；
+//! - `logout_on_switch`：默认 `true`（切换后需要用户重新登录）；
 //!   设为 `false` 恢复既有「切走留快照、切回免重登」行为。
+//! - `relogin_mode`：默认 `"kill_clear"`（切换客户端稳定后直接强退客户端、清除新账户凭据、
+//!   再打开客户端让用户手动登录）；`"click_logout"` 为自动点击官方「退出登录」按钮并确认
+//!   （需 macOS 辅助功能授权 / Windows UIAutomation）。仅在 `logout_on_switch=true` 时生效。
 //!
-//! 该文件仅本机、不进设置包导出。读取失败时分别回退默认 false / true，绝不因为配置损坏
+//! 该文件仅本机、不进设置包导出。读取失败时各字段独立回退默认值，绝不因为配置损坏
 //! 而意外禁止打开客户端或意外保留旧登录态。
 
 use super::*;
 use crate::modules::config::paths::client_launch_config_file;
 
-/// 默认：恢复作者自动打开客户端；切换时退出旧账户并等待重新登录。
+/// 退出重登方式（设置页下拉框的选项值）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloginMode {
+    /// 切换客户端稳定后强退客户端 → 清除新账户凭据 → 重开客户端，让用户手动登录（默认）。
+    KillAndClear,
+    /// 替入凭据并启动客户端后，自动点击官方「退出登录」→ 确认弹窗。
+    ClickLogout,
+}
+
+impl ReloginMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::KillAndClear => "kill_clear",
+            Self::ClickLogout => "click_logout",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "kill_clear" => Some(Self::KillAndClear),
+            "click_logout" => Some(Self::ClickLogout),
+            _ => None,
+        }
+    }
+}
+
+pub const DEFAULT_RELOGIN_MODE: ReloginMode = ReloginMode::KillAndClear;
+
+/// 默认：恢复作者自动打开客户端；切换时强退并清除凭据后重开，等待用户手动登录。
 pub fn default_client_launch_config() -> Value {
-    json!({ "no_launch": false, "logout_on_switch": true })
+    json!({
+        "no_launch": false,
+        "logout_on_switch": true,
+        "relogin_mode": DEFAULT_RELOGIN_MODE.as_str(),
+    })
 }
 
 /// 从默认路径读取配置。
@@ -31,7 +65,7 @@ pub(crate) fn load_client_launch_config_at(path: &Path) -> Value {
     resolve_client_launch_config(input.as_ref())
 }
 
-/// 纯函数解析：显式布尔值覆盖默认；每个字段独立回退。
+/// 纯函数解析：显式值覆盖默认；每个字段独立回退，非法 `relogin_mode` 回退默认。
 pub(crate) fn resolve_client_launch_config(input: Option<&Value>) -> Value {
     let mut cfg = default_client_launch_config();
     let map = input.and_then(Value::as_object);
@@ -47,6 +81,13 @@ pub(crate) fn resolve_client_launch_config(input: Option<&Value>) -> Value {
     {
         cfg["logout_on_switch"] = json!(logout);
     }
+    if let Some(mode) = map
+        .and_then(|map| map.get("relogin_mode"))
+        .and_then(Value::as_str)
+        .and_then(ReloginMode::parse)
+    {
+        cfg["relogin_mode"] = json!(mode.as_str());
+    }
     cfg
 }
 
@@ -58,6 +99,13 @@ pub fn save_client_launch_config(cfg: &Value) -> std::io::Result<()> {
     }
     if let Some(logout) = cfg.get("logout_on_switch").and_then(Value::as_bool) {
         merged["logout_on_switch"] = json!(logout);
+    }
+    if let Some(mode) = cfg
+        .get("relogin_mode")
+        .and_then(Value::as_str)
+        .and_then(ReloginMode::parse)
+    {
+        merged["relogin_mode"] = json!(mode.as_str());
     }
     std::fs::create_dir_all(store_dir())?;
     let content = serde_json::to_string_pretty(&merged).unwrap_or_default();
@@ -80,15 +128,35 @@ pub fn logout_on_switch_enabled() -> bool {
         .unwrap_or(true)
 }
 
+/// 读取当前退出重登方式（默认 `kill_clear`）。
+pub fn relogin_mode() -> ReloginMode {
+    load_client_launch_config()
+        .get("relogin_mode")
+        .and_then(Value::as_str)
+        .and_then(ReloginMode::parse)
+        .unwrap_or(DEFAULT_RELOGIN_MODE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn missing_config_defaults_to_launch_and_relogin() {
+    fn missing_config_defaults_to_launch_and_kill_clear() {
         let cfg = resolve_client_launch_config(None);
         assert_eq!(cfg["no_launch"], json!(false));
         assert_eq!(cfg["logout_on_switch"], json!(true));
+        assert_eq!(cfg["relogin_mode"], json!("kill_clear"));
+        assert_eq!(relogin_mode_from(&cfg), ReloginMode::KillAndClear);
+    }
+
+    #[test]
+    fn legacy_config_without_relogin_mode_defaults_to_kill_clear() {
+        let cfg = resolve_client_launch_config(Some(&json!({
+            "no_launch": false,
+            "logout_on_switch": true
+        })));
+        assert_eq!(cfg["relogin_mode"], json!("kill_clear"));
     }
 
     #[test]
@@ -96,27 +164,51 @@ mod tests {
         let cfg = resolve_client_launch_config(Some(&json!({ "no_launch": true })));
         assert_eq!(cfg["no_launch"], json!(true));
         assert_eq!(cfg["logout_on_switch"], json!(true));
+        assert_eq!(cfg["relogin_mode"], json!("kill_clear"));
     }
 
     #[test]
     fn malformed_value_falls_back_to_default() {
-        let cfg = resolve_client_launch_config(Some(&json!({ "no_launch": "true" })));
+        let cfg = resolve_client_launch_config(Some(&json!({
+            "no_launch": "true",
+            "relogin_mode": "invalid"
+        })));
         assert_eq!(cfg["no_launch"], json!(false));
         assert_eq!(cfg["logout_on_switch"], json!(true));
+        assert_eq!(cfg["relogin_mode"], json!("kill_clear"));
     }
 
     #[test]
     fn logout_on_switch_roundtrip_and_independent_fields() {
         let cfg = resolve_client_launch_config(Some(&json!({
             "no_launch": true,
-            "logout_on_switch": false
+            "logout_on_switch": false,
+            "relogin_mode": "click_logout"
         })));
         assert_eq!(cfg["no_launch"], json!(true));
         assert_eq!(cfg["logout_on_switch"], json!(false));
+        assert_eq!(cfg["relogin_mode"], json!("click_logout"));
+        assert_eq!(relogin_mode_from(&cfg), ReloginMode::ClickLogout);
         let malformed = resolve_client_launch_config(Some(&json!({
             "no_launch": false,
             "logout_on_switch": "false"
         })));
         assert_eq!(malformed["logout_on_switch"], json!(true));
+    }
+
+    #[test]
+    fn relogin_mode_roundtrip() {
+        for mode in [ReloginMode::KillAndClear, ReloginMode::ClickLogout] {
+            assert_eq!(ReloginMode::parse(mode.as_str()), Some(mode));
+        }
+        assert_eq!(ReloginMode::parse("off"), None);
+        assert_eq!(ReloginMode::parse(""), None);
+    }
+
+    fn relogin_mode_from(cfg: &Value) -> ReloginMode {
+        cfg.get("relogin_mode")
+            .and_then(Value::as_str)
+            .and_then(ReloginMode::parse)
+            .unwrap_or(DEFAULT_RELOGIN_MODE)
     }
 }
