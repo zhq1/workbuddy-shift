@@ -283,7 +283,7 @@ export function DiagnosticsContent() {
             </DialogDescription>
           </DialogHeader>
           {phase === "loading" || phase === "empty" ? (
-            <div className="flex min-h-[160px] items-center justify-center rounded-lg border border-border/60 bg-foreground/[0.04] p-3 text-[11px] text-muted-foreground">
+            <div className="flex min-h-[160px] items-center justify-center rounded-lg border border-border/60 bg-surface-tint p-3 text-[11px] text-muted-foreground">
               {phase === "loading" ? (
                 <span className="flex items-center gap-2">
                   <Loader2 className="size-3.5 animate-spin" />
@@ -294,7 +294,7 @@ export function DiagnosticsContent() {
               )}
             </div>
           ) : (
-            <pre className="max-h-[60vh] overflow-auto rounded-lg border border-border/60 bg-foreground/[0.04] p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap break-all">
+            <pre className="max-h-[60vh] overflow-auto rounded-lg border border-border/60 bg-surface-tint p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap break-all">
               {report?.text ?? ""}
             </pre>
           )}

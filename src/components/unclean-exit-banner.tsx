@@ -49,7 +49,7 @@ export function BannerContent({
   }
 
   const actionClass =
-    "-mr-1 shrink-0 rounded-md px-1.5 text-[11px] text-warning transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-warning-border focus-visible:outline-none";
+    "-mr-1 shrink-0 rounded-md px-1.5 text-[11px] text-warning transition-colors hover:bg-surface-tint-hover focus-visible:ring-2 focus-visible:ring-warning-border focus-visible:outline-none";
 
   return (
     <div

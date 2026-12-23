@@ -494,37 +494,54 @@ pub fn switch_account_with_tasks(
     // 轮换过，用它覆盖 live 等于把上一代 RT 交给客户端（issue #88 的形态）。此时不写认证
     // 文件，只把所有权记为 official_client 并继续后面的启动/会话步骤。
     let already_logged_in = target_id.is_some() && target_id == previous_live_id;
-    // 本地定制「切换前退出当前登录账户」：在交割新凭据之前写官方退出标记并作废旧账户快照。
-    // 标记存在时客户端视为未登录；随后 write_back_credentials / restore_for_switch 会清掉
-    // 标记并交割新账户凭据，因此不阻断后续流程。空操作切换（目标就是当前 live）不写标记，
-    // 否则没有后续写回来清标记，会把客户端留在未登录态。
-    if logout_on_switch && !already_logged_in {
+    // 本地定制「切换产品时退出对应客户端账户」：目标与当前 live 不同才需要退出重登。
+    // 空操作切换（目标就是当前 live）不退出，避免把客户端留在未登录态。
+    let relogin_on_switch = logout_on_switch && !already_logged_in;
+    if relogin_on_switch {
+        // 真正退出旧账户：清空官方认证文件的 account/auth 并写 .logged-out 标记；
+        // 不交割新账户凭据，客户端重新打开时直接进入登录页。
+        auth_file::clear_credentials_for_variant(variant)?;
         if let Some(previous) = previous_live
             .as_ref()
             .filter(|previous| account::get_str(previous, "id") != target_id)
         {
-            auth_file::mark_logout_for_variant(variant)?;
             credential_owner::handoff::forget(previous);
-            eprintln!("[switch] 已退出当前登录账户并作废登录态快照");
         }
+        // 刷新 Shift 状态：新旧账户所有权均置 Revoked（0 RT，等待 OAuth 重登），
+        // 避免后台保活拿旧副本发请求导致「一对话就被踢下线」。
+        credential_owner::note_relogin_required(
+            &acc,
+            previous_live
+                .as_ref()
+                .filter(|_previous| previous_live_id.as_deref() != target_id.as_deref()),
+        )
+        .map_err(|error| {
+            format!("无法记录重新登录状态（已暂停切换，官方客户端已退出）：{error}")
+        })?;
+        eprintln!("[switch] 已退出旧账户并作废自动登录凭据，等待目标账户重新登录");
     }
     // **先落所有权意图，再写认证文件**：写回成功后到状态记录之间若进程崩溃，盘上会
     // 出现「live 已交给客户端、owner 仍是 shift」的窗口 —— 下一次续期就会拿旧副本去刷。
     // 先把 target 记为 official_client、切走的 live 账号记为 official_client/handoff_pending，
     // 写回失败时这些账号也只是 fail closed（需要重新交接/OAuth），不会误放行 RT。
-    let ownership_recorded = match credential_owner::note_switch_outcome(
-        &acc,
-        previous_live
-            .as_ref()
-            .filter(|_previous| previous_live_id.as_deref() != target_id.as_deref()),
-        previous_live_verified,
-    ) {
-        Ok(()) => true,
-        Err(error) => {
-            // 状态写不进去就不写认证文件：否则会出现证明不了的交接现场。
-            return Err(format!(
-                "无法记录续期所有权交接（已暂停切换，WorkBuddy 认证文件未改动）：{error}"
-            ));
+    // 退出重登分支已由 `note_relogin_required` 落盘，不走本分支的 official_client 登记。
+    let ownership_recorded = if relogin_on_switch {
+        true
+    } else {
+        match credential_owner::note_switch_outcome(
+            &acc,
+            previous_live
+                .as_ref()
+                .filter(|_previous| previous_live_id.as_deref() != target_id.as_deref()),
+            previous_live_verified,
+        ) {
+            Ok(()) => true,
+            Err(error) => {
+                // 状态写不进去就不写认证文件：否则会出现证明不了的交接现场。
+                return Err(format!(
+                    "无法记录续期所有权交接（已暂停切换，WorkBuddy 认证文件未改动）：{error}"
+                ));
+            }
         }
     };
     // 快照已落盘：把「交接中」改判为「官方客户端持有 + 快照可恢复」，否则前置闸仍会
@@ -537,7 +554,9 @@ pub fn switch_account_with_tasks(
         }
     }
     let mut restored_from_snapshot = false;
-    if !already_logged_in {
+    // 退出重登分支不交割新账户凭据，保持 `.logged-out` 标记与空 account/auth，
+    // 由使用者在官方客户端重新 OAuth 登录。
+    if !already_logged_in && !relogin_on_switch {
         // 写回是唯一会改动官方登录态的一步：抢凭据写入锁 → 锁内重读 → 校验快照未过时 → 原子写。
         // 抢不到锁或快照已被刷新超越都返回 Err（不写入、不返回成功），见 issue #202。
         //
@@ -571,10 +590,20 @@ pub fn switch_account_with_tasks(
         }
     }
     if restart {
-        progress("正在启动 WorkBuddy…");
+        // `launch_workbuddy` 内部受「切换产品时不启动客户端」开关约束；
+        // 退出重登分支打开时认证文件已清空且带 `.logged-out`，客户端直接进入登录页。
+        progress(if relogin_on_switch {
+            "正在打开官方客户端登录页…"
+        } else {
+            "正在启动 WorkBuddy…"
+        });
         launch_workbuddy(variant, Some(&progress))?;
     }
-    progress("切换完成");
+    progress(if relogin_on_switch {
+        "已退出旧账户，请在官方客户端重新登录"
+    } else {
+        "切换完成"
+    });
 
     // 「最近切换」时间戳（issue #184）：只在认证文件已写入、WorkBuddy 已启动之后记录。
     // 失败只影响卡片徽标与排序，不得回滚切换、不得让切换报错（见 `touch_last_used` 注释）。
@@ -587,11 +616,15 @@ pub fn switch_account_with_tasks(
         "backup": backup.map(|p| p.to_string_lossy().to_string()),
         // 切换 = 把该 family 的续期所有权交给官方客户端；Shift 之后对它发 RT 必须是 0。
         // 需要 Shift 重新接管时，按 OPERATING-GUIDE 的“安全交接 / 重新授权”步骤操作。
-        "renewalOwner": "official_client",
+        "renewalOwner": if relogin_on_switch { "needs_relogin" } else { "official_client" },
         "renewalOwnerRecorded": ownership_recorded,
         // 本次切回是否用了「客户端登录态快照」：true = 没有 OAuth、也没有写库里的明文副本。
         "renewalRestoredFromSnapshot": restored_from_snapshot,
     });
+    if relogin_on_switch {
+        result["needsRelogin"] = json!(true);
+        result["reloginAccount"] = json!(account::account_display_name(&acc));
+    }
     if let Some(c) = copy_report {
         result["sessionCopy"] = c;
     }

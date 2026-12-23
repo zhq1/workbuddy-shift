@@ -98,7 +98,7 @@ export function PendingWritesContent() {
                       <span className="truncate">
                         {item.title ?? "（会话已不在列表里）"}
                       </span>
-                      <span className="shrink-0 rounded bg-foreground/5 px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                      <span className="shrink-0 rounded bg-surface-tint px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
                         {item.kind === "sync" ? "同步" : "复制"}
                       </span>
                     </div>

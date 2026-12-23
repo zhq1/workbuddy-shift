@@ -88,7 +88,7 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
                 </Button>
               </CollapsibleTrigger>
               <CollapsibleContent>
-                <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-foreground/[0.04] p-3 font-mono text-[11px] leading-5 break-all whitespace-pre-wrap text-muted-foreground">
+                <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-surface-tint p-3 font-mono text-[11px] leading-5 break-all whitespace-pre-wrap text-muted-foreground">
                   {this.detailsText()}
                 </pre>
               </CollapsibleContent>

@@ -68,7 +68,7 @@ export function ErrorLogContent() {
       </div>
       <div
         className={cn(
-          "break-all bg-foreground/[0.04] px-4 py-3 font-mono text-[11px] leading-5 text-muted-foreground sm:px-5",
+          "break-all bg-surface-tint px-4 py-3 font-mono text-[11px] leading-5 text-muted-foreground sm:px-5",
           showReveal && "border-b border-border/50",
         )}
       >

@@ -427,3 +427,39 @@
             clear_logout_marker(&path).unwrap(); // 幂等
         }
     }
+
+    /// 本地定制「切换前退出对应客户端账户」：真正清空 account/auth 与 lastLogin，
+    /// 并留 `.logged-out` 标记使客户端直接进入登录页；不触碰另一档位。
+    #[test]
+    fn clear_credentials_clears_login_state_and_keeps_logout_marker() {
+        for variant in [WbVariant::Cn, WbVariant::Ai] {
+            let dir = TempAuthDir::new();
+            let path = dir.auth_path(variant);
+            let other = match variant {
+                WbVariant::Cn => WbVariant::Ai,
+                WbVariant::Ai => WbVariant::Cn,
+            };
+            let other_path = dir.auth_path(other);
+            let initial = json!({
+                "account": {"id": "u-old", "name": "旧账户"},
+                "auth": {"accessToken": "secret", "refreshToken": "secret"},
+                "allAccounts": [
+                    {"uid": "u-old", "lastLogin": true},
+                    {"uid": "u-other", "lastLogin": false}
+                ]
+            });
+            std::fs::write(&path, serde_json::to_string_pretty(&initial).unwrap()).unwrap();
+            std::fs::write(&other_path, serde_json::to_string_pretty(&initial).unwrap()).unwrap();
+
+            clear_credentials_at_paths(std::slice::from_ref(&path)).unwrap();
+
+            let cleared = read_auth_file_at(&path).unwrap();
+            assert_eq!(cleared["account"], json!({}));
+            assert_eq!(cleared["auth"], json!({}));
+            assert_eq!(cleared["allAccounts"][0]["lastLogin"], json!(false));
+            assert_eq!(cleared["allAccounts"][1]["lastLogin"], json!(false));
+            assert!(dir.marker_path(variant).exists(), "退出标记必须保留");
+            assert!(!dir.marker_path(other).exists(), "不得影响另一档位");
+            assert_eq!(read_auth_file_at(&other_path).unwrap(), initial, "另一档位认证文件不变");
+        }
+    }

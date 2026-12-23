@@ -23,6 +23,15 @@
   --primary-gradient-to: #1a4fc6;
   --secondary: oklch(0.96 0.004 264);
   --secondary-foreground: oklch(0.32 0.01 264);
+  /*
+   * 内嵌浅底 / 悬停浅底 / 轨迹底：替代 `bg-foreground/[0.04]` 一类透明度类。
+   * Tailwind v4 为透明度类生成的 `color-mix()` 在旧版 WKWebView（Tauri macOS）
+   * 不支持，会回退成纯色 `var(--foreground)`（近黑），造成侧栏菜单、日志区、提示条
+   * 出现整块黑底。这里用静态语义色，WebKit 全版本一致。
+   */
+  --surface-tint: #f1f3f7;
+  --surface-tint-hover: #e8ecf3;
+  --surface-tint-strong: #e2e7f0;
   --muted: oklch(0.96 0.004 264);
   --muted-foreground: oklch(0.52 0.012 264);
   --accent: oklch(0.955 0.004 264);
@@ -138,6 +147,10 @@
   --primary-gradient-to: #3b6fd0;
   --secondary: oklch(0.33 0.041 260.031);
   --secondary-foreground: oklch(0.929 0.013 255.508);
+  /* 深色下的内嵌浅底：与浅色同一语义，不依赖 color-mix。 */
+  --surface-tint: rgba(255, 255, 255, 0.06);
+  --surface-tint-hover: rgba(255, 255, 255, 0.10);
+  --surface-tint-strong: rgba(255, 255, 255, 0.14);
   --muted: oklch(0.33 0.041 260.031);
   --muted-foreground: oklch(0.704 0.04 256.788);
   --accent: oklch(0.33 0.041 260.031);
@@ -244,6 +257,9 @@
   --color-primary-soft-foreground: var(--primary-soft-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
+  --color-surface-tint: var(--surface-tint);
+  --color-surface-tint-hover: var(--surface-tint-hover);
+  --color-surface-tint-strong: var(--surface-tint-strong);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
@@ -340,6 +356,65 @@
     height: 100%;
     overflow: hidden;
   }
+}
+
+/*
+ * 旧版 WKWebView 缺 `color-mix()` 时，Tailwind v4 会把低透明度背景类回退成纯实色
+ * （如 `bg-primary/5` → 纯蓝、`bg-danger/5` → 纯红）。用静态语义色统一兜底，
+ * 避免浅底/选中态在 macOS Tauri 窗口里变成整块实色；深色由 `.dark` token 自动适配。
+ */
+@layer utilities {
+  :root .bg-primary\/5,
+  :root .bg-brand\/5,
+  :root .bg-primary\/10,
+  :root .bg-brand\/10 {
+    background-color: var(--primary-soft);
+  }
+  :root .bg-primary\/20 {
+    background-color: var(--primary-soft);
+  }
+  :root .bg-primary\/40 {
+    background-color: var(--primary-border);
+  }
+  :root .bg-danger\/5,
+  :root .bg-destructive\/10 {
+    background-color: var(--danger-soft);
+  }
+  :root .bg-muted-foreground\/30,
+  :root .bg-muted-foreground\/35,
+  :root .bg-muted-foreground\/50,
+  :root .bg-muted-foreground\/60 {
+    background-color: var(--surface-tint-strong);
+  }
+}
+
+/*
+ * 本地定制功能的视觉区分（与原作者实现独立标记）：
+ * 徽标用主色浅底 + 主色描边，卡片用左侧主色竖条 + 主色描边，不用渐变/不依赖 color-mix。
+ */
+.local-custom-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--primary-border);
+  background-color: var(--primary-soft);
+  padding: 1px 7px;
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--primary-soft-foreground);
+  white-space: nowrap;
+}
+
+.local-custom-card {
+  border-left: 3px solid var(--brand);
+  box-shadow: inset 0 0 0 1px var(--primary-border);
+}
+
+.local-custom-toc-item {
+  box-shadow: inset 2px 0 0 var(--brand);
+  color: var(--primary-soft-foreground);
 }
 
 @media (min-width: 900px) {

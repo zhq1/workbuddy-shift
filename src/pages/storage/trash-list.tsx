@@ -65,7 +65,7 @@ export function TrashList({ trash, busy, onRestore, onPurge, onPurgeAll }: Trash
               <div className="flex flex-wrap items-center gap-2 bg-muted/30 px-3 py-2">
                 <button
                   type="button"
-                  className="rounded p-1 text-muted-foreground hover:bg-foreground/5"
+                  className="rounded p-1 text-muted-foreground hover:bg-surface-tint-hover"
                   onClick={() => setExpanded(isOpen ? null : entry.id)}
                   aria-label={isOpen ? "收起" : "展开"}
                   aria-expanded={isOpen}

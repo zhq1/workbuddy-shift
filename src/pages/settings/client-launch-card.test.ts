@@ -19,6 +19,15 @@ describe("ClientLaunchCard 双开关", () => {
     expect(html).toContain("id=\"client-launch-logout-on-switch\"");
   });
 
+  it("本地定制徽标与高亮独立区分，文案含重新登录口径", () => {
+    const html = renderToStaticMarkup(createElement(ClientLaunchCard));
+    expect(html).toContain('data-local-custom="true"');
+    expect(html).toContain("本地定制");
+    expect(html).toContain("local-custom-card");
+    expect(html).toContain("重新登录");
+    expect(html).not.toContain("再交割新账户凭据");
+  });
+
   it("合并单项改动保留另一字段", () => {
     const base = { no_launch: true, logout_on_switch: false };
     expect(mergeClientLaunchConfig(base, { logout_on_switch: true })).toEqual({

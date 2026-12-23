@@ -41,7 +41,8 @@ import { useAccountsStore } from "@/stores/accounts";
 
 /**
  * 侧栏导航项的选中态：主色淡底 + 主色文字，图标单独走 `--primary`。
- * 6 个 NavLink 共用一份定义，避免「只改第一个」的漂移；不要再用 `bg-foreground/[0.06]` 灰块。
+ * 全部 NavLink 共用一份定义，避免「只改第一个」的漂移；不要再用 `bg-foreground/[0.06]` 一类
+ * 透明度类（旧 WKWebView 缺 `color-mix()` 时会回退成纯黑灰块）。
  */
 function sidebarNavItemClass(isActive: boolean): string {
   return cn(
@@ -90,7 +91,7 @@ function WebviewDegradedNotice({ insetForTitleBar }: { insetForTitleBar: boolean
       <button
         type="button"
         aria-label="关闭此提醒"
-        className="-mr-1 shrink-0 rounded-md p-1 text-warning transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-warning-border focus-visible:outline-none"
+        className="-mr-1 shrink-0 rounded-md p-1 text-warning transition-colors hover:bg-surface-tint-hover focus-visible:ring-2 focus-visible:ring-warning-border focus-visible:outline-none"
         onClick={() => {
           dismissDegradedNotice(versionToken);
           setVisible(false);
@@ -225,14 +226,7 @@ function Layout() {
               <NavLink
                 to="/sessions"
                 title="关联会话"
-                className={({ isActive }) =>
-                  cn(
-                    "flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm outline-none transition-colors focus-visible:ring-2 focus-visible:ring-sidebar-ring/50 max-sm:justify-center max-sm:px-0",
-                    isActive
-                      ? "bg-foreground/[0.06] font-medium text-foreground"
-                      : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
-                  )
-                }
+                className={({ isActive }) => sidebarNavItemClass(isActive)}
               >
                 <Link2 className="size-4" />
                 <span className="max-sm:sr-only">关联会话</span>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { LocalCustomBadge } from "@/components/local-custom-badge";
 import { cn } from "@/lib/utils";
 import type { SettingsGrouped } from "./sections";
 import { armLandingCorrection, SCROLL_KEYS } from "./settings-toc-landing";
@@ -322,21 +323,23 @@ export function SettingsToc({ groups, className }: Props) {
               {group.sections.map((section) => {
                 const active = section.id === highlightedId;
                 return (
-                  <li key={section.id}>
+                  <li key={section.id} className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={() => jump(section.id)}
                       aria-current={active ? "true" : undefined}
                       className={cn(
-                        "w-full cursor-pointer truncate rounded-md px-2 py-1.5 text-left text-[13px] leading-5 outline-none transition-colors",
+                        "w-full min-w-0 cursor-pointer truncate rounded-md px-2 py-1.5 text-left text-[13px] leading-5 outline-none transition-colors",
                         "focus-visible:ring-2 focus-visible:ring-ring/50",
+                        section.id === "settings-client-launch" && "local-custom-toc-item",
                         active
-                          ? "bg-foreground/[0.06] font-medium text-foreground"
-                          : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+                          ? "bg-surface-tint font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-surface-tint-hover hover:text-foreground",
                       )}
                     >
                       {section.title}
                     </button>
+                    {section.id === "settings-client-launch" && <LocalCustomBadge compact />}
                   </li>
                 );
               })}

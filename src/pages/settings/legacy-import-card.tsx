@@ -106,7 +106,7 @@ export const LegacyPreviewGroups = forwardRef<
           >
             <CollapsibleTrigger
               type="button"
-              className="group flex w-full items-start gap-2 px-4 py-2.5 text-left hover:bg-foreground/[0.03] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:px-5"
+              className="group flex w-full items-start gap-2 px-4 py-2.5 text-left hover:bg-surface-tint-hover focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:px-5"
             >
               <ChevronDown
                 className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=closed]:-rotate-90"

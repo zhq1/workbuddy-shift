@@ -40,9 +40,9 @@ pub use read::{
 // 凭据写入互斥与切号写回（issue #202）：两个入口（切号 / 令牌刷新）都从这里取锁，
 // 保证「读快照 → 写回」与「刷新 → 回写」不会交叉覆盖。
 pub use sync::{
-    ensure_snapshot_is_current, try_acquire_credential_write_lock, write_account_to_auth_file,
-    write_back_credentials, CredentialFreshness, CREDENTIAL_LOCK_BUSY_MESSAGE,
-    CREDENTIAL_LOCK_FILE, CREDENTIAL_LOCK_UNAVAILABLE_PREFIX,
+    clear_credentials_for_variant, ensure_snapshot_is_current, try_acquire_credential_write_lock,
+    write_account_to_auth_file, write_back_credentials, CredentialFreshness,
+    CREDENTIAL_LOCK_BUSY_MESSAGE, CREDENTIAL_LOCK_FILE, CREDENTIAL_LOCK_UNAVAILABLE_PREFIX,
 };
 // 「这是不是当前登录账号」的口径与令牌刷新侧共用（T01），因此只放到 crate 可见，
 // 不进公开 API：对外暴露账号身份判定没有调用方，也会把内部口径锁死。
@@ -50,8 +50,6 @@ pub(crate) use sync::same_account;
 // 登录态快照恢复也要清退出标记：口径与写回共用一处，避免两套「标记路径」漂移。
 pub(crate) use sync::clear_logout_marker;
 pub(crate) use sync::logout_marker_path;
-// 本地定制「切换前退出当前登录账户」：与清标记共用同一路径口径。
-pub(crate) use sync::mark_logout_for_variant;
 
 #[cfg(test)]
 mod tests {

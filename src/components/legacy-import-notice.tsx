@@ -78,7 +78,7 @@ export function LegacyImportNotice({ insetForTitleBar }: { insetForTitleBar: boo
       </p>
       <button
         type="button"
-        className="-mr-1 shrink-0 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-border focus-visible:outline-none disabled:opacity-60"
+        className="-mr-1 shrink-0 rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-surface-tint-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-border focus-visible:outline-none disabled:opacity-60"
         disabled={dismissing}
         onClick={() => void dismiss()}
       >
@@ -87,7 +87,7 @@ export function LegacyImportNotice({ insetForTitleBar }: { insetForTitleBar: boo
       <button
         type="button"
         aria-label="关闭此提醒"
-        className="-mr-1 shrink-0 rounded-md p-1 transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-border focus-visible:outline-none"
+        className="-mr-1 shrink-0 rounded-md p-1 transition-colors hover:bg-surface-tint-hover focus-visible:ring-2 focus-visible:ring-border focus-visible:outline-none"
         onClick={() => void dismiss()}
       >
         <X className="size-3.5" aria-hidden="true" />

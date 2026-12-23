@@ -134,7 +134,7 @@ export function RequestUsageCell({ row }: { row: TokenStatsRequestRow }) {
         </div>
         <div className="space-y-1.5 border-t pt-1.5">
           {/* 轨道用前景色透明度：暗色主题下 `--muted` 与卡片同色，背景色会看不见。 */}
-          <div className="flex h-2 w-full overflow-hidden rounded-full bg-foreground/10">
+          <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-tint-strong">
             {segments.map((segment) =>
               segment.value > 0 ? (
                 <div

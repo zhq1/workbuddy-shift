@@ -13,6 +13,8 @@ interface SettingsGroupProps {
   id: string;
   title: string;
   children: ReactNode;
+  /** 本地定制标记（如「本地定制」徽标）；传入时给整组加独立高亮样式。 */
+  badge?: ReactNode;
 }
 
 /**
@@ -45,10 +47,10 @@ export interface SettingsCardSection {
   children: ReactNode;
 }
 
-export function SettingsGroup({ id, title, children }: SettingsGroupProps) {
+export function SettingsGroup({ id, title, children, badge }: SettingsGroupProps) {
   return (
     <section className="min-w-0 space-y-2.5" aria-labelledby={id}>
-      <div className="px-1">
+      <div className="flex items-center gap-2 px-1">
         {/*
           `scroll-mt-24`：这一行就是目录跳转与 `#hash` 深链的落点。滚动到「贴顶」会被
           sticky 的应用顶栏盖住标题（跳过去只看到半张卡片），留出顶栏高度的余量。
@@ -56,8 +58,16 @@ export function SettingsGroup({ id, title, children }: SettingsGroupProps) {
         <h2 id={id} className="scroll-mt-24 text-[13px] font-medium leading-5">
           {title}
         </h2>
+        {badge}
       </div>
-      <Card className="min-w-0 gap-0 overflow-hidden rounded-xl py-0 shadow-none">{children}</Card>
+      <Card
+        className={cn(
+          "min-w-0 gap-0 overflow-hidden rounded-xl py-0 shadow-none",
+          badge && "local-custom-card",
+        )}
+      >
+        {children}
+      </Card>
     </section>
   );
 }
@@ -162,7 +172,7 @@ export function SettingsFieldRow({
 }
 
 /** 展开内容的内嵌卡片：与外层行同一左右缩进，内部各行自带分隔线。 */
-export const INSET_PANEL = "mx-4 rounded-lg bg-foreground/[0.04] px-3 py-1 sm:mx-5";
+export const INSET_PANEL = "mx-4 rounded-lg bg-surface-tint px-3 py-1 sm:mx-5";
 /** 放进内嵌卡片的参数行：去掉外层缩进，改由卡片统一提供。 */
 export const PANEL_ROW = "mx-0 sm:mx-0";
 

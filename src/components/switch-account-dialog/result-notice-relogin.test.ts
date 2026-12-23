@@ -1,0 +1,65 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { AccountMeta, Session, SwitchResult } from "@/lib/types";
+
+import { notifySwitchResult } from "./result-notice";
+
+const toastMock = vi.hoisted(() => ({
+  success: vi.fn(),
+  warning: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({ toast: toastMock }));
+
+const account = { id: "acc-target", uid: "uid-target", nickname: "目标账号" } as AccountMeta;
+
+function notify(result: Partial<SwitchResult>) {
+  notifySwitchResult({
+    result: { ok: true, account: "acc-target", backup: null, ...result },
+    account,
+    sessions: [] as Session[],
+    syncGroups: [],
+    requestedCopy: false,
+    requestedSync: false,
+  });
+}
+
+describe("notifySwitchResult：切换前退出并重新登录（本地定制）", () => {
+  beforeEach(() => {
+    for (const fn of Object.values(toastMock)) fn.mockReset();
+  });
+
+  it("提示目标账户并等待重新登录，不误报已自动登录", () => {
+    notify({ needsRelogin: true, reloginAccount: "新切入账户" });
+    expect(toastMock.success).toHaveBeenCalledTimes(1);
+    const [title, opts] = toastMock.success.mock.calls[0] as [string, { description?: string }];
+    expect(title).toContain("已退出原账户");
+    expect(title).toContain("新切入账户");
+    expect(opts.description).toContain("重新登录");
+    expect(opts.description).toContain("切换产品时不启动客户端");
+    expect(opts.description).not.toContain("已重启为目标账号");
+  });
+
+  it("重新登录提示保留会话复制等操作摘要", () => {
+    notify({
+      needsRelogin: true,
+      sessionCopy: {
+        copied: [{ id: "s1", newId: "s1-copy", groupId: "g1", backup: null }],
+        alreadyLinked: [],
+        errors: [],
+      },
+    });
+    const [, opts] = toastMock.success.mock.calls[0] as [string, { description?: string }];
+    expect(opts.description).toContain("已复制 1 个会话");
+    expect(opts.description).toContain("重新登录");
+  });
+
+  it("未开启退出开关时保持原版成功文案", () => {
+    notify({});
+    const [title, opts] = toastMock.success.mock.calls[0] as [string, { description?: string }];
+    expect(title).toBe("已切换至「目标账号」");
+    expect(opts.description).toContain("已重启为目标账号");
+  });
+});

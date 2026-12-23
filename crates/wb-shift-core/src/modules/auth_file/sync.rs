@@ -465,10 +465,43 @@ pub(crate) fn mark_logout_at(path: &Path) -> Result<(), String> {
     })
 }
 
-/// 给档位的所有认证写入目标写退出标记（生产入口）。
-pub(crate) fn mark_logout_for_variant(variant: WbVariant) -> Result<(), String> {
-    for path in variant.auth_file_write_targets() {
-        mark_logout_at(&path)?;
+/// 真正退出官方客户端当前账户（本地定制「切换产品时退出对应客户端账户」）。
+///
+/// 清空认证文件的 `account` / `auth` 并把 `allAccounts` 全量置 `lastLogin=false`，
+/// 再写 `.logged-out` 标记：客户端优先看标记，且盘上不再留任何登录态，重新打开时
+/// 直接进入登录页。一次持有 `credentials.lock` 写完所有写入目标，不与令牌刷新回写
+/// 交叉；持锁期间不获取任何其它锁（见本文件头的锁顺序）。
+pub fn clear_credentials_for_variant(variant: WbVariant) -> Result<(), String> {
+    let _guard = try_acquire_credential_write_lock()?;
+    clear_credentials_at_paths(&variant.auth_file_write_targets())
+}
+
+/// 退出清空的可测实现（单次持锁后由生产入口调用，不另加锁）。
+pub(crate) fn clear_credentials_at_paths(paths: &[PathBuf]) -> Result<(), String> {
+    for path in paths {
+        let mut root = read_auth_file_at(path).unwrap_or_else(|| json!({}));
+        if !root.is_object() {
+            root = json!({});
+        }
+        if let Some(map) = root.as_object_mut() {
+            map.insert("account".to_string(), json!({}));
+            map.insert("auth".to_string(), json!({}));
+            for key in ["allAccounts", "accounts"] {
+                if let Some(list) = map.get_mut(key).and_then(Value::as_array_mut) {
+                    for entry in list.iter_mut() {
+                        if let Some(obj) = entry.as_object_mut() {
+                            obj.insert("lastLogin".to_string(), json!(false));
+                        }
+                    }
+                }
+            }
+        }
+        let content = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        atomic_write(path, &content).map_err(|e| e.to_string())?;
+        mark_logout_at(path)?;
     }
     Ok(())
 }

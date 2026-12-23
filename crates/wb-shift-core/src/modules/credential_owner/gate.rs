@@ -634,6 +634,42 @@ pub fn note_switch_outcome(
     Ok(())
 }
 
+/// 本地定制「切换产品时退出对应客户端账户」：目标与切走账户都记为需重新 OAuth 登录。
+///
+/// 官方认证文件已清空且 `.logged-out` 标记保留，两边都不交割凭据；所有权一律置
+/// `Revoked`（0 RT，粘性，只有 OAuth 重登能清除），避免 Shift 后台保活拿旧副本发请求
+/// 导致「一对话就被踢下线」。
+pub fn note_relogin_required(target: &Value, previous_live: Option<&Value>) -> io::Result<()> {
+    let updated_at = now_ms();
+    let mut identities: Vec<(String, &Value)> = Vec::new();
+    if let Some(identity) = store::account_key(target) {
+        identities.push((identity, target));
+    }
+    if let Some(previous) = previous_live {
+        if let Some(identity) = resolve_identity(previous) {
+            identities.push((identity, previous));
+        }
+    }
+    if identities.is_empty() {
+        return Ok(());
+    }
+    store::update_owner_file(|accounts| {
+        for (identity, seed) in &identities {
+            let record = accounts
+                .entry(identity.clone())
+                .or_insert_with(|| default_record(seed, updated_at));
+            record.owner = OwnerState::Revoked;
+            record.updated_at = updated_at;
+            record.updated_by = "switch".to_string();
+            record.reason = "local-relogin-required".to_string();
+        }
+    })?;
+    for (identity, _) in identities {
+        clear_inflight(&identity);
+    }
+    Ok(())
+}
+
 /// 切走时已保存客户端登录态快照：把 `handoff_pending` 改判 `official_client`。
 ///
 /// # 为什么允许

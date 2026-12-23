@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { LocalCustomBadge } from "@/components/local-custom-badge";
 import { Switch } from "@/components/ui/switch";
 import * as api from "@/lib/api";
 import type { ClientLaunchConfig } from "@/lib/types";
@@ -17,9 +18,10 @@ export function mergeClientLaunchConfig(
 /**
  * 本地定制：切换产品/账号时的客户端启动与退出行为。
  *
- * - `no_launch` 开启（默认）：关闭客户端 → 写凭据 → 不启动；关闭则恢复作者原逻辑。
- * - `logout_on_switch` 开启（默认关）：切换前先写官方退出标记并作废旧账户登录态快照，
- *   再交割新账户凭据；切回旧账户须重新 OAuth。关闭时保留旧行为（切回免重登）。
+ * - `no_launch` 开启（默认）：关闭客户端 → 刷新状态 → 不启动；关闭则自动打开客户端登录页。
+ * - `logout_on_switch` 开启（默认关）：切换前先真正退出旧账户并刷新 Shift 状态，同时作废
+ *   新旧账户的自动登录凭据（不交割新凭据），提示目标账户由使用者在官方客户端重新登录；
+ *   是否打开客户端仍受 `no_launch` 约束。关闭时保留原版行为（存快照、切回免重登）。
  *
  * 切换立即落盘并对后续切换生效；失败回滚并提示。仅本机、不进设置包。
  */
@@ -60,10 +62,10 @@ export function ClientLaunchCard() {
   }
 
   return (
-    <SettingsGroup id="settings-client-launch" title="客户端启动">
+    <SettingsGroup id="settings-client-launch" title="客户端启动" badge={<LocalCustomBadge />}>
       <SettingsFieldRow
         label="切换产品时不启动客户端"
-        description="开启后仅写入账户凭据，不自动拉起官方客户端；关闭则恢复自动启动。正在使用的客户端会先关闭再写入凭据。"
+        description="开启后仅完成退出与状态刷新，不自动拉起官方客户端；关闭则自动打开官方客户端登录页。正在使用的客户端会先关闭。"
         htmlFor="client-launch-no-launch"
         operational
       >
@@ -74,7 +76,7 @@ export function ClientLaunchCard() {
           onCheckedChange={(v) =>
             void onToggle(
               { no_launch: v },
-              v ? "已开启：切换产品不启动客户端" : "已关闭：恢复自动启动客户端",
+              v ? "已开启：切换产品不启动客户端" : "已关闭：切换后自动打开客户端登录页",
             )
           }
           aria-label="切换产品时不启动客户端"
@@ -82,7 +84,7 @@ export function ClientLaunchCard() {
       </SettingsFieldRow>
       <SettingsFieldRow
         label="切换产品时退出对应客户端账户"
-        description="开启后切换账户前先让官方客户端退出当前登录账户（写退出标记并作废登录态），再交割新账户凭据；切回旧账户须重新登录。关闭则保留旧账户登录态，切回免重登。"
+        description="开启后切换前先让官方客户端退出当前账户并刷新状态，新旧账户的自动登录凭据均作废（不交割新凭据）；随后提示目标账户，由你在官方客户端重新登录。是否打开客户端仍受上方开关约束。关闭则保留原版行为：存快照、切回免重登。"
         htmlFor="client-launch-logout-on-switch"
         operational
       >
@@ -93,7 +95,7 @@ export function ClientLaunchCard() {
           onCheckedChange={(v) =>
             void onToggle(
               { logout_on_switch: v },
-              v ? "已开启：切换前退出当前客户端账户" : "已关闭：保留旧账户登录态",
+              v ? "已开启：切换前退出旧账户并等待重新登录" : "已关闭：保留旧账户登录态",
             )
           }
           aria-label="切换产品时退出对应客户端账户"

@@ -77,7 +77,7 @@ export function CreditFailureBanner({ rows }: { rows: CreditFailureRow[] }) {
         <button
           type="button"
           aria-expanded={open}
-          className="-my-0.5 shrink-0 cursor-pointer rounded-md px-1.5 transition-colors hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-warning-border focus-visible:outline-none"
+          className="-my-0.5 shrink-0 cursor-pointer rounded-md px-1.5 transition-colors hover:bg-surface-tint-hover focus-visible:ring-2 focus-visible:ring-warning-border focus-visible:outline-none"
           onClick={() => setOpen((value) => !value)}
         >
           {open ? "收起明细" : "查看明细"}

@@ -225,7 +225,7 @@ export function SessionRow({
           />
           <button
             type="button"
-            className="rounded p-1 text-muted-foreground hover:bg-foreground/5"
+            className="rounded p-1 text-muted-foreground hover:bg-surface-tint-hover"
             onClick={onToggleExpand}
             aria-label={isOpen ? "收起" : "展开"}
             aria-expanded={isOpen}
@@ -320,7 +320,7 @@ export function SessionRow({
                   key={entry.kind}
                   className={cn(
                     "flex items-start gap-2 rounded px-1 py-1 text-xs",
-                    entry.exists ? "hover:bg-foreground/5" : "opacity-50",
+                    entry.exists ? "hover:bg-surface-tint-hover" : "opacity-50",
                   )}
                 >
                   <Checkbox

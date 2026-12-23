@@ -127,10 +127,20 @@ export function notifySwitchResult({
   if ((auto?.copied?.length ?? 0) > 0) parts.push(`已同步 ${auto!.copied.length} 个定时任务`);
   if ((auto?.paused?.length ?? 0) > 0) parts.push(`已暂停源账号 ${auto!.paused.length} 个定时任务`);
   if ((auto?.skipped?.length ?? 0) > 0) parts.push(`跳过 ${auto!.skipped.length} 个定时任务`);
-  // 成功清理：临时备份已回收，不再展示可还原路径；待清理项单独提示，不写进成功文案。
-  toast.success(`已切换至「${nickname}」`, {
-    description: parts.length ? parts.join("；") : `${variantAppName(accountVariant(account))} 已重启为目标账号。`,
-  });
+  // 本地定制「切换产品时退出对应客户端账户」：不交割新凭据，必须醒目提示目标账户并等待重登。
+  if (res.needsRelogin) {
+    const targetName = res.reloginAccount || nickname;
+    const reloginDesc =
+      "新旧账户自动登录凭据均已作废，请在官方客户端重新登录该账户；是否打开客户端受「切换产品时不启动客户端」开关约束。";
+    toast.success(`已退出原账户，当前切入「${targetName}」`, {
+      description: parts.length ? `${reloginDesc} ${parts.join("；")}` : reloginDesc,
+    });
+  } else {
+    // 成功清理：临时备份已回收，不再展示可还原路径；待清理项单独提示，不写进成功文案。
+    toast.success(`已切换至「${nickname}」`, {
+      description: parts.length ? parts.join("；") : `${variantAppName(accountVariant(account))} 已重启为目标账号。`,
+    });
+  }
   // 定时任务同步失败必须显式提示（账号已切换成功，不能只说成功）；有跳过时逐项给原因。
   if (auto?.error) {
     toast.error("定时任务同步未完成", { description: auto.error });

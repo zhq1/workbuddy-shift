@@ -618,7 +618,7 @@ export function SettingsSyncContent() {
             <div className="mt-3 rounded-lg border border-border/60 text-[11px]">
               <button
                 type="button"
-                className="flex w-full items-center gap-1.5 px-2.5 py-2 text-left font-medium text-foreground hover:bg-foreground/[0.03]"
+                className="flex w-full items-center gap-1.5 px-2.5 py-2 text-left font-medium text-foreground hover:bg-surface-tint-hover"
                 onClick={() => setBackupsOpen((open) => !open)}
                 aria-expanded={backupsOpen}
               >
