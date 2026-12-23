@@ -69,11 +69,10 @@ fn macos_permission_error(stderr: &str) -> Option<String> {
     None
 }
 
+/// 生成 macOS 三步退出登录 AppleScript（独立出来供语法回归测试）。
 #[cfg(target_os = "macos")]
-fn click_macos(variant: WbVariant, account_hint: Option<&str>) -> Result<String, String> {
-    let bundle_id = variant.macos_bundle_id();
-    let hint = escape_applescript(account_hint.unwrap_or(""));
-    let script = format!(
+fn macos_logout_script(bundle_id: &str, hint: &str) -> String {
+    format!(
         r#"with timeout of 85 seconds
     tell application "System Events"
         set targetProc to first process whose bundle identifier is "{bundle_id}"
@@ -120,8 +119,8 @@ fn click_macos(variant: WbVariant, account_hint: Option<&str>) -> Result<String,
                 try
                     set p to position of el
                     set bx to item 1 of p
-                    set by to item 2 of p
-                    if bx >= wx - 5 and bx <= wx + 300 and by >= wy + wh - 120 and by <= wy + wh + 5 then
+                    set byPos to item 2 of p
+                    if bx >= wx - 5 and bx <= wx + 300 and byPos >= wy + wh - 120 and byPos <= wy + wh + 5 then
                         set txt to ""
                         try
                             set n0 to name of el
@@ -217,6 +216,14 @@ end timeout
 "#,
         bundle_id = bundle_id,
         hint = hint
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn click_macos(variant: WbVariant, account_hint: Option<&str>) -> Result<String, String> {
+    let script = macos_logout_script(
+        variant.macos_bundle_id(),
+        &escape_applescript(account_hint.unwrap_or("")),
     );
     let output = run_cmd_timeout("osascript", &["-e", script.as_str()], 90)
         .ok_or_else(|| "调用官方客户端退出按钮超时（需系统辅助功能授权）".to_string())?;
@@ -410,6 +417,24 @@ mod tests {
     #[test]
     fn applescript_hint_escapes_quotes() {
         assert_eq!(escape_applescript("a\"b\\c"), "a\\\"b\\\\c");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn applescript_parses_without_syntax_error() {
+        // 用不存在的 bundle id 让脚本停在「找不到进程」而不是真正点击 UI；
+        // 目的是把 AppleScript 保留字（如 by）等语法错误挡在 CI 之前。
+        let script = macos_logout_script("com.example.nonexistent.client", "zhq");
+        let output = std::process::Command::new("osascript")
+            .arg("-e")
+            .arg(&script)
+            .output()
+            .expect("osascript 应存在");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stderr.contains("syntax error") && !stderr.contains("语法错误") && !stderr.contains("-2741"),
+            "AppleScript 语法错误：{stderr}"
+        );
     }
 
     #[cfg(target_os = "windows")]
