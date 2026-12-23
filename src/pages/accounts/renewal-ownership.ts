@@ -59,6 +59,8 @@ export const GATE_REASON_LABELS: Record<string, string> = {
   readonly_device: "本机是只读副机",
   official_client_owned: "官方客户端持有该账号",
   official_client_active: "官方客户端正在使用该账号",
+  needs_client_login: "需要登录客户端",
+  "local-logged-out": "已退出，需要重新登录",
   handoff_pending: "安全交接进行中",
   owner_unknown: "账号所有权未确认",
   migration_required: "迁移期：需先确认所有权",

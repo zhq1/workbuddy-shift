@@ -10,13 +10,14 @@ import { ClientLaunchCard, mergeClientLaunchConfig } from "./client-launch-card"
  * 与纯函数合并结果；点击/保存/失败回滚由交互层实现，见 onToggle。
  */
 describe("ClientLaunchCard 双开关", () => {
-  it("渲染两个独立开关，默认值分别为 true / false", () => {
+  it("渲染两个独立开关，默认自动打开客户端 + 默认退出重登", () => {
     const html = renderToStaticMarkup(createElement(ClientLaunchCard));
-    expect(html).toContain('aria-label="切换产品时不启动客户端"');
-    expect(html).toContain('aria-label="切换产品时退出对应客户端账户"');
-    expect(html).toContain("切换产品时退出对应客户端账户");
-    expect(html).toContain("id=\"client-launch-no-launch\"");
-    expect(html).toContain("id=\"client-launch-logout-on-switch\"");
+    expect(html).toContain('aria-label="切换产品后自动打开客户端"');
+    expect(html).toContain('aria-label="切换产品后自动退出账户并重新登录"');
+    expect(html).toContain("切换产品后自动退出账户并重新登录");
+    expect(html).toContain('id="client-launch-no-launch"');
+    expect(html).toContain('id="client-launch-logout-on-switch"');
+    expect(html).toContain('aria-checked="true"');
   });
 
   it("本地定制徽标与高亮独立区分，文案含重新登录口径", () => {

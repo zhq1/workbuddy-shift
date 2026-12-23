@@ -367,8 +367,12 @@ export interface SwitchResult {
   sessionRecovery?: SessionRecoveryReport;
   /** 自动化定时任务的同步报告（开关关闭或未勾选重启时不返回）。 */
   automationSync?: AutomationSyncReport;
-  /** 本地定制：已退出旧账户并作废自动登录凭据，需由使用者在官方客户端重新登录。 */
+  /** 本地定制：旧账户已退出、新账户替入凭据后已调用官方退出按钮，需用户亲自登录。 */
   needsRelogin?: boolean;
   /** 需要重新登录的目标账户显示名。 */
   reloginAccount?: string;
+  /** 自动点击官方客户端「退出登录」按钮是否成功。 */
+  clientLogoutClicked?: boolean;
+  /** 自动点击退出按钮失败时的可读原因（需用户手动在客户端退出）。 */
+  clientLogoutError?: string;
 }

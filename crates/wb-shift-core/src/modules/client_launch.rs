@@ -12,7 +12,7 @@
 //! 开关来源（优先级从高到低）：
 //! 1. `set_no_launch` 进程内覆盖（仅测试 / 内嵌宿主使用）；
 //! 2. 环境变量 `WB_SHIFT_NO_CLIENT_LAUNCH`（1/true 或 0/false）；
-//! 3. 配置文件 `client_launch_config.json` 的 `no_launch`（默认 true）。
+//! 3. 配置文件 `client_launch_config.json` 的 `no_launch`（默认 false，恢复作者自动打开逻辑）。
 //!
 //! 桌面设置页写第 3 级；保存后立即生效（每次判定都重读配置，无缓存陈旧问题）。
 

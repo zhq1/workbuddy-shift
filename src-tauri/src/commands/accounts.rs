@@ -25,6 +25,13 @@ pub async fn get_status(variant: Option<String>) -> Result<AppStatus, String> {
 }
 
 fn build_app_status(variant: WbVariant) -> AppStatus {
+    // 本地定制：用户亲自登录成功后 live 凭据会刷新；在此把「需要登录客户端」迁移为
+    // 「正在使用客户端（凭据只读）」。失败只记日志，不阻断状态查询。
+    if let Err(error) =
+        wb_shift_core::modules::credential_owner::note_client_login_confirmed(variant)
+    {
+        eprintln!("[status] 检测用户重新登录状态失败：{error}");
+    }
     let auth = auth_file::read_auth_file(variant);
     let current = auth.as_ref().map(|a| {
         let acct = a.get("account").cloned().unwrap_or_else(|| json!({}));

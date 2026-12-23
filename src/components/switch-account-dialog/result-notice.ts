@@ -127,11 +127,16 @@ export function notifySwitchResult({
   if ((auto?.copied?.length ?? 0) > 0) parts.push(`已同步 ${auto!.copied.length} 个定时任务`);
   if ((auto?.paused?.length ?? 0) > 0) parts.push(`已暂停源账号 ${auto!.paused.length} 个定时任务`);
   if ((auto?.skipped?.length ?? 0) > 0) parts.push(`跳过 ${auto!.skipped.length} 个定时任务`);
-  // 本地定制「切换产品时退出对应客户端账户」：不交割新凭据，必须醒目提示目标账户并等待重登。
+  // 本地定制「切换产品后自动退出账户并重新登录」：替入凭据仅用于触发一次客户端登录，
+  // 已调用官方退出按钮清掉；必须醒目提示目标账户需要用户亲自发起登录。
   if (res.needsRelogin) {
     const targetName = res.reloginAccount || nickname;
-    const reloginDesc =
-      "新旧账户自动登录凭据均已作废，请在官方客户端重新登录该账户；是否打开客户端受「切换产品时不启动客户端」开关约束。";
+    const logoutHint = res.clientLogoutClicked
+      ? "已调用官方客户端退出按钮"
+      : res.clientLogoutError
+        ? `自动退出失败（${res.clientLogoutError}），请先在官方客户端手动点击「退出登录」`
+        : "请在官方客户端手动点击「退出登录」";
+    const reloginDesc = `原账户已退出，当前切入「${targetName}」需要登录客户端；${logoutHint}。请自己发起登录，登录成功后凭据刷新才算成功，此后凭据只读不可写。`;
     toast.success(`已退出原账户，当前切入「${targetName}」`, {
       description: parts.length ? `${reloginDesc} ${parts.join("；")}` : reloginDesc,
     });

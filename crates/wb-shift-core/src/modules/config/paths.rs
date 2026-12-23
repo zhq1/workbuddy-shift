@@ -135,8 +135,8 @@ pub fn travel_config_file() -> PathBuf {
     store_dir().join("auto_travel_config.json")
 }
 
-/// 本地定制：切换产品/账号时不启动客户端（`no_launch`）。
-/// 独立文件、仅本机、不进设置包；默认 true（保持本地编译版行为）。
+/// 本地定制：切换产品/账号时的客户端启动与退出重登（`no_launch` / `logout_on_switch`）。
+/// 独立文件、仅本机、不进设置包；默认恢复作者自动打开客户端，切换时退出旧账户并等待重登。
 pub fn client_launch_config_file() -> PathBuf {
     store_dir().join("client_launch_config.json")
 }

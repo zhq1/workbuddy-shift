@@ -674,3 +674,86 @@ fn live_auth_body(uid: &str, access_token: Value, refresh_token: Value) -> Strin
     }))
     .expect("序列化 live 认证文件")
 }
+
+/// 本地定制：旧账户退出 → 新账户待客户端登录 → 用户自登凭据刷新 → 正在使用客户端（只读）。
+#[tokio::test]
+async fn client_login_state_transitions_from_logout_to_active_readonly() {
+    let _env = lock_env().await;
+    let sandbox = Sandbox::new("client-login-state");
+    let previous = shift_account("acc-old", "rt-old");
+    let target = shift_account("acc-new", "rt-new");
+    sandbox.account(&target);
+
+    note_client_logout(&previous).expect("记录旧账户退出");
+    let old_identity = store::account_key(&previous).expect("旧账号键");
+    match store::read_owner_file() {
+        store::OwnerFileState::Loaded(accounts) => {
+            let record = accounts.get(&old_identity).expect("旧账户记录");
+            assert_eq!(record.owner, OwnerState::Revoked);
+            assert_eq!(record.reason, "local-logged-out");
+        }
+        other => panic!("owner 文件不可读：{other:?}"),
+    }
+
+    note_client_login_pending(&target).expect("记录待客户端登录");
+    assert!(client_login_pending(&target));
+    assert!(switch_precondition(&target, false).is_ok());
+    assert!(
+        matches!(
+            gate(&target, RefreshTrigger::Keepalive),
+            RtGateDecision::Block(_)
+        ),
+        "待登录态不得放行 RT"
+    );
+
+    let now = crate::modules::config::now_ms();
+    write_live_auth(&format!(
+        r#"{{"account":{{"uid":"{}"}},"auth":{{"lastRefreshTime":{now}}}}}"#,
+        crate::modules::account::get_str(&target, "uid").unwrap_or_default()
+    ));
+    let confirmed =
+        note_client_login_confirmed(crate::modules::variant::WbVariant::Cn).expect("检测用户自登");
+    let target_identity = store::account_key(&target).expect("目标账号键");
+    assert_eq!(confirmed.as_deref(), Some(target_identity.as_str()));
+    assert!(!client_login_pending(&target));
+    match store::read_owner_file() {
+        store::OwnerFileState::Loaded(accounts) => {
+            let record = accounts.get(&target_identity).expect("目标账户记录");
+            assert_eq!(record.owner, OwnerState::OfficialClient);
+            assert_eq!(record.reason, "active_client");
+        }
+        other => panic!("owner 文件不可读：{other:?}"),
+    }
+    assert!(
+        matches!(
+            gate(&target, RefreshTrigger::Keepalive),
+            RtGateDecision::Block(_)
+        ),
+        "登录成功后凭据只读，不得放行 RT"
+    );
+}
+
+/// `.logged-out` 存在时不确认登录成功。
+#[tokio::test]
+async fn client_login_confirmed_skips_while_logged_out_marker_exists() {
+    let _env = lock_env().await;
+    let sandbox = Sandbox::new("client-login-marker");
+    let target = shift_account("acc-marker", "rt-marker");
+    sandbox.account(&target);
+    note_client_login_pending(&target).expect("记录待客户端登录");
+
+    let now = crate::modules::config::now_ms();
+    write_live_auth(&format!(
+        r#"{{"account":{{"uid":"{}"}},"auth":{{"lastRefreshTime":{now}}}}}"#,
+        crate::modules::account::get_str(&target, "uid").unwrap_or_default()
+    ));
+    let marker = crate::modules::auth_file::logout_marker_path(
+        &crate::modules::variant::WbVariant::Cn.auth_file_path(),
+    );
+    std::fs::write(&marker, b"").expect("写退出标记");
+
+    let confirmed =
+        note_client_login_confirmed(crate::modules::variant::WbVariant::Cn).expect("检测用户自登");
+    assert_eq!(confirmed, None);
+    assert!(client_login_pending(&target));
+}

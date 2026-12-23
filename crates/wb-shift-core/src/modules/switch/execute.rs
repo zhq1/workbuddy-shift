@@ -498,35 +498,31 @@ pub fn switch_account_with_tasks(
     // 空操作切换（目标就是当前 live）不退出，避免把客户端留在未登录态。
     let relogin_on_switch = logout_on_switch && !already_logged_in;
     if relogin_on_switch {
-        // 真正退出旧账户：清空官方认证文件的 account/auth 并写 .logged-out 标记；
-        // 不交割新账户凭据，客户端重新打开时直接进入登录页。
-        auth_file::clear_credentials_for_variant(variant)?;
+        // 旧账户已退出：作废旧账户登录态快照并记 Revoked（0 RT，已退出，需重新登录）。
+        // 会话/设置/定时任务同步已在上方照常完成，不因退出而跳过。
         if let Some(previous) = previous_live
             .as_ref()
             .filter(|previous| account::get_str(previous, "id") != target_id)
         {
             credential_owner::handoff::forget(previous);
+            credential_owner::note_client_logout(previous)
+                .map_err(|error| format!("无法记录旧账户退出状态（已暂停切换）：{error}"))?;
         }
-        // 刷新 Shift 状态：新旧账户所有权均置 Revoked（0 RT，等待 OAuth 重登），
-        // 避免后台保活拿旧副本发请求导致「一对话就被踢下线」。
-        credential_owner::note_relogin_required(
-            &acc,
-            previous_live
-                .as_ref()
-                .filter(|_previous| previous_live_id.as_deref() != target_id.as_deref()),
-        )
-        .map_err(|error| {
-            format!("无法记录重新登录状态（已暂停切换，官方客户端已退出）：{error}")
-        })?;
-        eprintln!("[switch] 已退出旧账户并作废自动登录凭据，等待目标账户重新登录");
+        eprintln!("[switch] 已退出旧账户并刷新状态，准备替入目标账户凭据");
     }
     // **先落所有权意图，再写认证文件**：写回成功后到状态记录之间若进程崩溃，盘上会
     // 出现「live 已交给客户端、owner 仍是 shift」的窗口 —— 下一次续期就会拿旧副本去刷。
-    // 先把 target 记为 official_client、切走的 live 账号记为 official_client/handoff_pending，
-    // 写回失败时这些账号也只是 fail closed（需要重新交接/OAuth），不会误放行 RT。
-    // 退出重登分支已由 `note_relogin_required` 落盘，不走本分支的 official_client 登记。
+    // 退出重登分支把 target 记为 official_client + needs_client_login（凭据只读不写），
+    // 避免替入凭据被误当成有效登录态。
     let ownership_recorded = if relogin_on_switch {
-        true
+        match credential_owner::note_client_login_pending(&acc) {
+            Ok(()) => true,
+            Err(error) => {
+                return Err(format!(
+                    "无法记录待客户端登录状态（已暂停切换，官方认证文件未改动）：{error}"
+                ));
+            }
+        }
     } else {
         match credential_owner::note_switch_outcome(
             &acc,
@@ -554,16 +550,14 @@ pub fn switch_account_with_tasks(
         }
     }
     let mut restored_from_snapshot = false;
-    // 退出重登分支不交割新账户凭据，保持 `.logged-out` 标记与空 account/auth，
-    // 由使用者在官方客户端重新 OAuth 登录。
-    if !already_logged_in && !relogin_on_switch {
+    // 退出重登分支同样交割新账户凭据（用户要求「替换进去并登录」），但忽略该次登录态：
+    // 替入凭据几分钟就会被服务端强退，随后由官方退出按钮清掉，等待用户亲自登录。
+    if !already_logged_in {
         // 写回是唯一会改动官方登录态的一步：抢凭据写入锁 → 锁内重读 → 校验快照未过时 → 原子写。
         // 抢不到锁或快照已被刷新超越都返回 Err（不写入、不返回成功），见 issue #202。
         //
-        // 有登录态快照时改走「原样写回客户端那一代」：信封账号的 refresh token 只在客户端
-        // 手里，用库里的明文副本覆盖等于把旧代交给客户端（12153）。恢复失败必须中止，
-        // **不得**回退到明文写回。
-        let restored = if handoff_ready {
+        // 退出重登分支禁走登录态快照：必须替入库里的副本，才能触发客户端用新账户登录。
+        let restored = if !logout_on_switch && handoff_ready {
             match credential_owner::handoff::restore_for_switch(&acc, variant) {
                 Ok(true) => true,
                 Ok(false) => {
@@ -589,18 +583,36 @@ pub fn switch_account_with_tasks(
             auth_file::write_back_credentials(&acc, variant)?;
         }
     }
+    let mut client_logout_clicked = false;
+    let mut client_logout_error: Option<String> = None;
     if restart {
-        // `launch_workbuddy` 内部受「切换产品时不启动客户端」开关约束；
-        // 退出重登分支打开时认证文件已清空且带 `.logged-out`，客户端直接进入登录页。
+        // `launch_workbuddy` 内部受「切换产品时不启动客户端」开关约束。
         progress(if relogin_on_switch {
-            "正在打开官方客户端登录页…"
+            "正在替入凭据并打开官方客户端…"
         } else {
             "正在启动 WorkBuddy…"
         });
         launch_workbuddy(variant, Some(&progress))?;
+        if relogin_on_switch {
+            // 替入凭据的登录态不可信（几分钟就会被强退）：调用官方客户端自身的「退出登录」
+            // 按钮退出该账户，然后让用户亲自发起登录。失败不谎报，记录原因供界面提示。
+            progress("正在调用官方客户端退出登录…");
+            match crate::modules::client_logout::click_client_logout(variant) {
+                Ok(label) => {
+                    client_logout_clicked = true;
+                    eprintln!("[switch] 已点击官方客户端退出按钮：{label}");
+                }
+                Err(error) => {
+                    client_logout_error = Some(error.clone());
+                    eprintln!("[switch] 自动点击退出按钮失败：{error}");
+                }
+            }
+            // 点击后重写基线：只有此后用户亲自登录带来的凭据刷新才算「登录成功」。
+            let _ = credential_owner::note_client_login_pending(&acc);
+        }
     }
     progress(if relogin_on_switch {
-        "已退出旧账户，请在官方客户端重新登录"
+        "已退出原账户，请在官方客户端重新登录"
     } else {
         "切换完成"
     });
@@ -624,6 +636,10 @@ pub fn switch_account_with_tasks(
     if relogin_on_switch {
         result["needsRelogin"] = json!(true);
         result["reloginAccount"] = json!(account::account_display_name(&acc));
+        result["clientLogoutClicked"] = json!(client_logout_clicked);
+        if let Some(error) = client_logout_error {
+            result["clientLogoutError"] = json!(error);
+        }
     }
     if let Some(c) = copy_report {
         result["sessionCopy"] = c;

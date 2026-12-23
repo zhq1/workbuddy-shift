@@ -161,7 +161,7 @@ export const SETTINGS_SECTIONS: SettingsSectionSpec[] = [
     id: "settings-client-launch",
     title: "客户端启动",
     group: "account",
-    rows: ["切换产品时不启动客户端"],
+    rows: ["切换产品后自动打开客户端", "切换产品后自动退出账户并重新登录"],
     keywords: [
       "客户端启动", "不启动客户端", "切换产品", "切号启动", "自动启动",
       "workbuddy", "codebuddy", "本地定制",

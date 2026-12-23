@@ -22,8 +22,10 @@ use super::store::{
     self, BeginInflightError, InflightMarkerState, OwnerFileState, OwnerRecord, OwnerState,
     RenewalRole, RoleSnapshot,
 };
+use crate::modules::auth_file::CredentialFreshness;
 use crate::modules::config::now_ms;
 use crate::modules::refresh_audit::RefreshTrigger;
+use crate::modules::variant::WbVariant;
 
 /// 闸门放行 = 本次允许发一次 refresh token 请求；generation 是当前已持久化的代次，
 /// 成功写回后 commit_refresh_success 以它 +1 推进。
@@ -670,6 +672,114 @@ pub fn note_relogin_required(target: &Value, previous_live: Option<&Value>) -> i
     Ok(())
 }
 
+/// 本地定制「切换产品时退出原账户」：旧账户记为 `Revoked`（0 RT，已退出，需重新登录）。
+///
+/// 只处理切走的旧账户；新账户由 [`note_client_login_pending`] 单独登记，避免替入凭据
+/// 被当成有效登录态。
+pub fn note_client_logout(previous: &Value) -> io::Result<()> {
+    let Some(identity) = store::account_key(previous) else {
+        return Ok(());
+    };
+    let updated_at = now_ms();
+    store::update_owner_file(|accounts| {
+        let record = accounts
+            .entry(identity.clone())
+            .or_insert_with(|| default_record(previous, updated_at));
+        record.owner = OwnerState::Revoked;
+        record.updated_at = updated_at;
+        record.updated_by = "switch".to_string();
+        record.reason = "local-logged-out".to_string();
+    })?;
+    clear_inflight(&identity);
+    Ok(())
+}
+
+/// 本地定制：新账户凭据已替入并调用官方客户端退出按钮，等待用户亲自登录。
+///
+/// `owner=OfficialClient` 保证 Shift 不发 RT、不写该账号凭据（凭据只读）；
+/// `reason=needs_client_login` 让前端展示「需要登录客户端」，并允许下次再切到该账号时
+/// 重新走替换流程（替入凭据本身不可用，几分钟就会被服务端强退）。
+pub fn note_client_login_pending(target: &Value) -> io::Result<()> {
+    let Some(identity) = store::account_key(target) else {
+        return Ok(());
+    };
+    let updated_at = now_ms();
+    let fingerprint = store::fingerprint_of(target);
+    let jti = store::rt_jti_prefix(target);
+    store::update_owner_file(|accounts| {
+        let record = accounts
+            .entry(identity.clone())
+            .or_insert_with(|| default_record(target, updated_at));
+        record.owner = OwnerState::OfficialClient;
+        record.generation = 1;
+        record.fingerprint = fingerprint.clone();
+        record.rt_jti_prefix = jti.clone();
+        record.updated_at = updated_at;
+        record.updated_by = "switch".to_string();
+        record.reason = "needs_client_login".to_string();
+    })?;
+    clear_inflight(&identity);
+    Ok(())
+}
+
+/// 只读查询：owner 记录是否处于「需要登录客户端」态。
+pub fn client_login_pending(account: &Value) -> bool {
+    let Some(identity) = store::account_key(account) else {
+        return false;
+    };
+    match store::read_owner_file() {
+        OwnerFileState::Loaded(accounts) => accounts.get(&identity).is_some_and(|record| {
+            record.owner == OwnerState::OfficialClient && record.reason == "needs_client_login"
+        }),
+        _ => false,
+    }
+}
+
+/// 本地定制：检测用户亲自登录成功（官方 live 凭据刷新）→ 标记「正在使用客户端」。
+///
+/// 判据：live 账号身份匹配待登录记录，且 live 的 `refreshed_at` 严格晚于切换时刻
+/// （`record.updated_at`），且 `.logged-out` 已清除。owner 维持 `OfficialClient`，
+/// 因此该账号凭据从此只读、Shift 不写不刷。返回确认登录的账号 ID。
+pub fn note_client_login_confirmed(variant: WbVariant) -> Result<Option<String>, String> {
+    let Some(root) = crate::modules::auth_file::read_auth_file(variant) else {
+        return Ok(None);
+    };
+    if crate::modules::auth_file::logout_marker_path(&variant.auth_file_path()).exists() {
+        return Ok(None);
+    }
+    let Some(refreshed_at) = CredentialFreshness::of_auth_file(&root).refreshed_at() else {
+        return Ok(None);
+    };
+    // 用与切号主流程一致的口径：按账号库候选比对 live 身份，避免 live 里只有 uid 而
+    // owner 记录用 id 时误判为「未登录」。
+    let live_identity = crate::modules::account::load_accounts()
+        .into_iter()
+        .find(|candidate| {
+            crate::modules::account::variant_of(candidate) == variant
+                && crate::modules::auth_file::same_account(candidate, &root)
+        })
+        .and_then(|candidate| store::account_key(&candidate));
+    let Some(live_identity) = live_identity else {
+        return Ok(None);
+    };
+    let mut confirmed: Option<String> = None;
+    store::update_owner_file(|accounts| {
+        if let Some(record) = accounts.get_mut(&live_identity) {
+            if record.owner == OwnerState::OfficialClient
+                && record.reason == "needs_client_login"
+                && refreshed_at > record.updated_at
+            {
+                record.reason = "active_client".to_string();
+                record.updated_at = now_ms();
+                record.updated_by = "client_login_watch".to_string();
+                confirmed = Some(live_identity.clone());
+            }
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    Ok(confirmed)
+}
+
 /// 切走时已保存客户端登录态快照：把 `handoff_pending` 改判 `official_client`。
 ///
 /// # 为什么允许
@@ -951,6 +1061,9 @@ pub fn switch_precondition_with_handoff(
         {
             Ok(())
         }
+        // 本地定制「需要登录客户端」：替入凭据不可用、客户端已退出，允许再次切到该账号
+        // 重新走替换流程；刷新闸门仍按 official_client 阻断，绝不拿旧副本来发 RT。
+        OwnerLookup::State(OwnerState::OfficialClient) if client_login_pending(account) => Ok(()),
         // 交接中但已有可用快照：快照就是这一代的证明，允许按快照切回（不走明文写回）。
         OwnerLookup::State(OwnerState::HandoffPending) if handoff_ready => Ok(()),
         OwnerLookup::State(OwnerState::OfficialClient) => {

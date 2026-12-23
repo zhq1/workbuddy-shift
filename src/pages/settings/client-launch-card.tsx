@@ -16,12 +16,12 @@ export function mergeClientLaunchConfig(
 }
 
 /**
- * 本地定制：切换产品/账号时的客户端启动与退出行为。
+ * 本地定制：切换产品/账号时的客户端启动与退出重登行为。
  *
- * - `no_launch` 开启（默认）：关闭客户端 → 刷新状态 → 不启动；关闭则自动打开客户端登录页。
- * - `logout_on_switch` 开启（默认关）：切换前先真正退出旧账户并刷新 Shift 状态，同时作废
+ * - 自动打开客户端（`no_launch=false`，默认）：恢复作者原逻辑，切换后自动拉起官方客户端。
+ * - `logout_on_switch` 开启（默认开）：切换前先真正退出旧账户并刷新 Shift 状态，同时作废
  *   新旧账户的自动登录凭据（不交割新凭据），提示目标账户由使用者在官方客户端重新登录；
- *   是否打开客户端仍受 `no_launch` 约束。关闭时保留原版行为（存快照、切回免重登）。
+ *   是否打开客户端仍受「自动打开客户端」开关约束。关闭时保留原版行为（存快照、切回免重登）。
  *
  * 切换立即落盘并对后续切换生效；失败回滚并提示。仅本机、不进设置包。
  */
@@ -64,41 +64,41 @@ export function ClientLaunchCard() {
   return (
     <SettingsGroup id="settings-client-launch" title="客户端启动" badge={<LocalCustomBadge />}>
       <SettingsFieldRow
-        label="切换产品时不启动客户端"
-        description="开启后仅完成退出与状态刷新，不自动拉起官方客户端；关闭则自动打开官方客户端登录页。正在使用的客户端会先关闭。"
+        label="切换产品后自动打开客户端"
+        description="恢复作者原逻辑：切换后自动拉起官方客户端；关闭则仅完成退出与状态刷新，不自动打开。正在使用的客户端会先关闭。"
         htmlFor="client-launch-no-launch"
         operational
       >
         <Switch
           id="client-launch-no-launch"
-          checked={cfg?.no_launch ?? true}
+          checked={!(cfg?.no_launch ?? false)}
           disabled={busy || !cfg}
           onCheckedChange={(v) =>
             void onToggle(
-              { no_launch: v },
-              v ? "已开启：切换产品不启动客户端" : "已关闭：切换后自动打开客户端登录页",
+              { no_launch: !v },
+              v ? "已开启：切换后自动打开客户端" : "已关闭：切换后不自动启动客户端",
             )
           }
-          aria-label="切换产品时不启动客户端"
+          aria-label="切换产品后自动打开客户端"
         />
       </SettingsFieldRow>
       <SettingsFieldRow
-        label="切换产品时退出对应客户端账户"
-        description="开启后切换前先让官方客户端退出当前账户并刷新状态，新旧账户的自动登录凭据均作废（不交割新凭据）；随后提示目标账户，由你在官方客户端重新登录。是否打开客户端仍受上方开关约束。关闭则保留原版行为：存快照、切回免重登。"
+        label="切换产品后自动退出账户并重新登录"
+        description="默认开启：旧账户退出并标记需重新登录；会话同步照常；替入新账户凭据并打开客户端后调用官方「退出登录」按钮，忽略该次登录态。提示「需要登录客户端」，由你亲自发起登录；凭据刷新后才标记「正在使用客户端」，此后凭据只读不可写。关闭则保留原版行为：存快照、切回免重登。"
         htmlFor="client-launch-logout-on-switch"
         operational
       >
         <Switch
           id="client-launch-logout-on-switch"
-          checked={cfg?.logout_on_switch ?? false}
+          checked={cfg?.logout_on_switch ?? true}
           disabled={busy || !cfg}
           onCheckedChange={(v) =>
             void onToggle(
               { logout_on_switch: v },
-              v ? "已开启：切换前退出旧账户并等待重新登录" : "已关闭：保留旧账户登录态",
+              v ? "已开启：切换后退出账户并等待重新登录" : "已关闭：保留旧账户登录态",
             )
           }
-          aria-label="切换产品时退出对应客户端账户"
+          aria-label="切换产品后自动退出账户并重新登录"
         />
       </SettingsFieldRow>
     </SettingsGroup>

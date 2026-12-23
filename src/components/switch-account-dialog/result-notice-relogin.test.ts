@@ -37,9 +37,31 @@ describe("notifySwitchResult：切换前退出并重新登录（本地定制）"
     const [title, opts] = toastMock.success.mock.calls[0] as [string, { description?: string }];
     expect(title).toContain("已退出原账户");
     expect(title).toContain("新切入账户");
-    expect(opts.description).toContain("重新登录");
-    expect(opts.description).toContain("切换产品时不启动客户端");
+    expect(opts.description).toContain("需要登录客户端");
+    expect(opts.description).toContain("请在官方客户端手动点击");
     expect(opts.description).not.toContain("已重启为目标账号");
+  });
+
+  it("自动点击退出按钮成功时提示已调用官方退出按钮", () => {
+    notify({
+      needsRelogin: true,
+      reloginAccount: "新切入账户",
+      clientLogoutClicked: true,
+    });
+    const [, opts] = toastMock.success.mock.calls[0] as [string, { description?: string }];
+    expect(opts.description).toContain("已调用官方客户端退出按钮");
+    expect(opts.description).toContain("需要登录客户端");
+  });
+
+  it("自动退出失败时展示可读原因并要求手动退出", () => {
+    notify({
+      needsRelogin: true,
+      clientLogoutClicked: false,
+      clientLogoutError: "未找到退出登录按钮",
+    });
+    const [, opts] = toastMock.success.mock.calls[0] as [string, { description?: string }];
+    expect(opts.description).toContain("未找到退出登录按钮");
+    expect(opts.description).toContain("手动点击");
   });
 
   it("重新登录提示保留会话复制等操作摘要", () => {
@@ -53,7 +75,7 @@ describe("notifySwitchResult：切换前退出并重新登录（本地定制）"
     });
     const [, opts] = toastMock.success.mock.calls[0] as [string, { description?: string }];
     expect(opts.description).toContain("已复制 1 个会话");
-    expect(opts.description).toContain("重新登录");
+    expect(opts.description).toContain("需要登录客户端");
   });
 
   it("未开启退出开关时保持原版成功文案", () => {
