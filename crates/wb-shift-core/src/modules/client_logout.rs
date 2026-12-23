@@ -14,6 +14,7 @@
 //!
 //! 不拦「关闭进程」，不改变任何凭据文件；本模块只做 UI 点击，状态迁移由调用方负责。
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::modules::process::run_cmd_timeout;
 use crate::modules::variant::WbVariant;
 
