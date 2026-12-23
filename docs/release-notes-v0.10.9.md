@@ -25,4 +25,4 @@
 
 ## 出处与许可
 
-本项目为 `workbuddy-switch`（MIT, Copyright (c) 2026 wb-switch）与 `magicapple123/workbuddy-shift`（MIT）的二次开发衍生版本，非原创。上游出处：https://github.com/changexbc/workbuddy-switch 、https://github.com/magicapple123/workbuddy-shift 。完整许可与署名见随附 LICENSE / NOTICE。
+本项目为上游开源项目的二次开发衍生版本（MIT），非原创。完整许可、版权与上游署名见随附 LICENSE / NOTICE。

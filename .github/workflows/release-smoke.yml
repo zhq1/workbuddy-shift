@@ -64,6 +64,9 @@ env:
   GH_REPO: ${{ github.repository }}
   # 结果 JSON 的固定落点（契约见 scripts/smoke/common.py）
   SMOKE_RESULT_DIR: artifacts/release-smoke
+  # Windows runner 默认 stdout 为 cp1252，smoke 脚本打印中文结论会抛 UnicodeEncodeError；
+  # 顶层统一 UTF-8，覆盖所有平台与所有 Python 调用（common.py / render-conclusion.py 等）。
+  PYTHONIOENCODING: utf-8
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -214,7 +217,9 @@ jobs:
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    if: ${{ needs.preflight.outputs.ok == 'true' }}
+    # 未配置 NPM_TOKEN 时仓库变量 PUBLISH_NPM=false，0.10.9 平台分包未发到 npmjs；
+    # 此时 npm-cli 必然因缺包红掉，跳过以避免误报（恢复 npm 发布后自动重新启用）。
+    if: ${{ needs.preflight.outputs.ok == 'true' && vars.PUBLISH_NPM != 'false' }}
     steps:
       - uses: actions/checkout@v4
       - name: 准备 Node 22（设计 §4.2 的运行时）

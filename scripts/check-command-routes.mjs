@@ -118,6 +118,10 @@ const DESKTOP_ONLY = new Set([
   "export_diagnostics",
   // xlsx 二进制保存：桌面弹保存框后写入；WebUI 用浏览器 Blob 下载，不映射路由。
   "save_bytes_file",
+  // 本地定制：「切换产品时不启动客户端 / 切换前退出当前账户」仅桌面窗口语义，
+  // 配置落在本机 client_launch_config.json，WebUI 无对应业务路由。
+  "get_client_launch_config",
+  "save_client_launch_config",
 ]);
 const mapped = new Set(routes.map((r) => r.command));
 for (const name of registeredSet) {
