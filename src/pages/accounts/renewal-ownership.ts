@@ -227,12 +227,28 @@ export function cardRenewalBadge(
 
   // 客户端正在用这个账号：这是切号之后的正常状态，只是本机不续期。显示成故障、或给
   // 「重新登录」按钮，都会让用户以为掉登录了（实机 2026-12-10 反馈）。
+  // 文案明确点出「已被占用 + 凭据只读」，与顶部「官方客户端持有」统计和产品勾选角标同源。
   if (entry.owner === "official_client" && entry.live === true) {
     return {
-      label: "官方客户端正在使用",
+      label: "已被客户端占用",
       tone: "muted",
       reason: null,
-      recovery: entry.recovery || "本机不会为它续期；需要切走时直接切号即可。",
+      recovery:
+        "官方客户端正在使用该账号，凭据只读（本机不写不刷）；切走时直接切号即可。",
+      action: null,
+      actionLabel: null,
+    };
+  }
+
+  // 本地定制：已调用官方退出按钮清掉替入登录态，等待用户亲自登录。
+  // 不给「尝试安全交接」按钮（此时 live 已退出，交接必然失败）。
+  if (entry.owner === "official_client" && entry.reason === "needs_client_login") {
+    return {
+      label: "需要登录客户端",
+      tone: "warning",
+      reason: null,
+      recovery:
+        "官方客户端已退出本次登录态，请在客户端亲自登录；登录成功后凭据只读不可写。",
       action: null,
       actionLabel: null,
     };

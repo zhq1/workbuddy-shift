@@ -597,7 +597,10 @@ pub fn switch_account_with_tasks(
             // 替入凭据的登录态不可信（几分钟就会被强退）：调用官方客户端自身的「退出登录」
             // 按钮退出该账户，然后让用户亲自发起登录。失败不谎报，记录原因供界面提示。
             progress("正在调用官方客户端退出登录…");
-            match crate::modules::client_logout::click_client_logout(variant) {
+            match crate::modules::client_logout::click_client_logout(
+                variant,
+                Some(&account::account_display_name(&acc)),
+            ) {
                 Ok(label) => {
                     client_logout_clicked = true;
                     eprintln!("[switch] 已点击官方客户端退出按钮：{label}");

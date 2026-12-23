@@ -26,6 +26,7 @@ export type StatusChipKey =
   | "checkinDone"
   | "travel"
   | "credential"
+  | "clientOccupied"
   | "renewalStatus"
   | "lastUsed"
   | "enterprise"
@@ -72,6 +73,12 @@ export const STATUS_PRIORITY: Record<StatusChipKey, number> = {
    * 所以排在纯信息档、比「最近切换」更靠前——两态都在解释「为什么没有『需重新登录』」。
    */
   credential: 12,
+  /**
+   * 客户端占用 / 需要登录客户端（本地定制）：账号被官方客户端实际占用或已退出等待用户自登。
+   * 用户在切号后必须一眼看到「已被客户端占用 / 需要登录客户端」，紧凑卡不得把它折进 `+N`，
+   * 因此排在「需重新登录」之后、「限额 / 签到」等纯信息之前。
+   */
+  clientOccupied: 2.5,
   /**
    * 续期状态（ISS-08）：**纯信息**形态（官方客户端正在使用 / 本机只读 / 可切回）。
    * 它解释「为什么本机不续期」，不阻断使用，排在凭据形态之后、纯信息档的开头；

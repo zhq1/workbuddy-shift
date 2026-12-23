@@ -284,9 +284,12 @@ export function AccountStatusChips({
   //      这里不新增同义黄标：文案是「官方客户端正在使用 / 本机只读 / 官方客户端持有（可切回）/
   //      所有权待确认」，与上面的「需重新登录」「凭据已加密」语义不重叠。
   if (renewalStatus) {
+    // 客户端占用 / 待登录是切号后必须一眼可见的状态，不能被紧凑卡的 `+N` 收起。
+    const occupying =
+      renewalStatus.label.includes("占用") || renewalStatus.label.includes("需要登录客户端");
     chips.push({
-      key: "renewalStatus",
-      priority: STATUS_PRIORITY.renewalStatus,
+      key: occupying ? "clientOccupied" : "renewalStatus",
+      priority: occupying ? STATUS_PRIORITY.clientOccupied : STATUS_PRIORITY.renewalStatus,
       detail: renewalStatus.label,
       node: (
         <Badge

@@ -99,6 +99,22 @@ describe("selectCompactStatusChips", () => {
     expect(STATUS_PRIORITY.renewalStatus).toBeLessThan(STATUS_PRIORITY.enterprise);
   });
 
+  it("客户端占用 chip 抢占紧凑卡槽位，不被 +N 折叠", () => {
+    const chips = [
+      chip("clientOccupied"),
+      chip("relogin"),
+      chip("rateLimit"),
+      chip("checkinDone"),
+      chip("mark", { pinned: true }),
+    ];
+    const { visible, hidden } = selectCompactStatusChips(chips);
+    expect(keys(visible)).toEqual(["clientOccupied", "relogin", "mark*"]);
+    expect(keys(hidden)).toEqual(["rateLimit", "checkinDone"]);
+    expect(STATUS_PRIORITY.clientOccupied).toBeLessThan(STATUS_PRIORITY.rateLimit);
+    expect(STATUS_PRIORITY.clientOccupied).toBeLessThan(STATUS_PRIORITY.checkinDone);
+    expect(STATUS_PRIORITY.clientOccupied).toBeGreaterThan(STATUS_PRIORITY.relogin);
+  });
+
   it("同级按视觉顺序稳定取舍", () => {
     const chips = [
       chip("travel", { priority: 5 }),

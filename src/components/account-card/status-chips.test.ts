@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { AccountMeta, CheckinConfig, CredentialConfig } from "@/lib/types";
 
 import {
@@ -250,17 +251,38 @@ describe("续期状态 chip（ISS-08）", () => {
         activeProductCount: 0,
         compact: false,
         renewalStatus: {
-          label: "官方客户端正在使用",
+          label: "已被客户端占用",
           tone: "muted",
-          detail: "本机不会为它续期；需要切走时直接切号即可。",
+          detail: "官方客户端正在使用该账号，凭据只读（本机不写不刷）；切走时直接切号即可。",
         },
         now: Date.now(),
       }),
     );
-    expect(html).toContain("官方客户端正在使用");
-    expect(html).toContain("本机不会为它续期");
+    expect(html).toContain("已被客户端占用");
+    expect(html).toContain("凭据只读");
     // 纯信息 chip 只是标题行徽标，不渲染卡内提示条（后者由 RenewalNoticeBar 负责）。
     expect(html).not.toContain("原因与恢复步骤");
+  });
+
+  it("紧凑卡：客户端占用与需要登录客户端 chip 不被 +N 折叠", () => {
+    for (const label of ["已被客户端占用", "需要登录客户端"]) {
+      const html = renderToStaticMarkup(
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(AccountStatusChips, {
+            account: account(),
+            activeProductCount: 0,
+            compact: true,
+            renewalStatus: { label, tone: "warning", detail: "凭据只读" },
+            todayCheckedIn: true,
+            now: Date.now(),
+          }),
+        ),
+      );
+      expect(html, label).toContain(label);
+      expect(html, label).not.toContain("还有 1 个状态");
+    }
   });
 
   it("文案原样来自徽标（不自创），tone=warning 用警告色", () => {

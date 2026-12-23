@@ -215,10 +215,23 @@ describe("续期所有权：账号卡徽标与恢复动作", () => {
       }),
       "envelope",
     );
-    expect(badge?.label).toContain("正在使用");
+    expect(badge?.label).toContain("已被客户端占用");
+    expect(badge?.recovery).toContain("凭据只读");
     expect(badge?.tone).toBe("muted");
     expect(badge?.action).toBeNull();
     expect(badge?.reason).toBeNull();
+  });
+
+  it("待用户自登态：显示「需要登录客户端」且不误导去点安全交接", () => {
+    const badge = cardRenewalBadge(
+      "primary",
+      entry("a", "official_client", false, { live: false, reason: "needs_client_login" }),
+      "plain",
+    );
+    expect(badge?.label).toBe("需要登录客户端");
+    expect(badge?.action).toBeNull();
+    expect(badge?.recovery).toContain("亲自登录");
+    expect(badge?.recovery).toContain("凭据只读");
   });
 
   it("原因标题与徽标重复时不再重复显示（官方客户端持有 / 交接中）", () => {
