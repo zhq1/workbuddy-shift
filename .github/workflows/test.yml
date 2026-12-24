@@ -24,7 +24,9 @@ jobs:
       fail-fast: false
       matrix:
         os:
-          - macos-latest
+          # 2026-12 GitHub 托管 macos-latest(arm64) 持续排队超时被取消；改用 Intel 池，
+          # 同时与开发者本机 x86_64 macOS 一致。
+          - macos-15-intel
           - ubuntu-latest
           - windows-latest
     steps:
@@ -89,7 +91,7 @@ jobs:
   # 其平台相关 dead_code 告警暂不纳入本仓库门禁（测试与 typecheck 已覆盖）。
   lint:
     name: lint (tsc + fmt + clippy + tests + companion-ui)
-    runs-on: macos-latest
+    runs-on: macos-15-intel # 见上方 rust-tests 的 macOS runner 说明
     steps:
       - uses: actions/checkout@v4
 
