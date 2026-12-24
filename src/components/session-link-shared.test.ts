@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildSelections,
   CONTENT_STATE_LABEL,
+  defaultSelectionOf,
   countLinkGroups,
   describeContentCount,
   isActionable,
@@ -95,6 +96,42 @@ describe("buildSelections", () => {
   it("不可勾选的项即使被勾也不提交", () => {
     const target = group({ availableModes: [], previewToken: "t" });
     expect(buildSelections([target], new Set(["g-1"]))).toEqual([]);
+  });
+});
+
+describe("defaultSelectionOf：退出重登档默认勾选全部未同步会话", () => {
+  const fastForward = group({
+    groupId: "g-ff",
+    verdict: "fastForward",
+    defaultChecked: true,
+    availableModes: ["fastForward"],
+    previewToken: "t-ff",
+  });
+  const diverge = group({
+    groupId: "g-div",
+    verdict: "diverge",
+    defaultChecked: false,
+    availableModes: ["overwrite"],
+    previewToken: "t-div",
+  });
+  const identical = group({ groupId: "g-same", verdict: "identical" });
+  const unknown = group({ groupId: "g-unk", verdict: "unknown", availableModes: ["overwrite"] });
+
+  it("selectAllUnsynced=true 时勾选全部可执行未同步会话（含 diverge 覆盖）", () => {
+    expect(
+      [...defaultSelectionOf([fastForward, diverge, identical, unknown], false, true)],
+    ).toEqual(["g-ff", "g-div"]);
+  });
+
+  it("selectAllUnsynced=false 时维持后端 defaultChecked（仅快进）", () => {
+    expect(
+      [...defaultSelectionOf([fastForward, diverge, identical, unknown], false, false)],
+    ).toEqual(["g-ff"]);
+  });
+
+  it("无预览凭据的覆盖项不可勾选", () => {
+    const noToken = group({ groupId: "g-no-token", availableModes: ["overwrite"] });
+    expect([...defaultSelectionOf([noToken], false, true)]).toEqual([]);
   });
 });
 

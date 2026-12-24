@@ -762,15 +762,16 @@ pub(crate) fn apply_client_login_confirmation(
 /// 本地定制：检测用户亲自登录成功（官方 live 凭据刷新）→ 标记「正在使用客户端」。
 ///
 /// 判据：live 账号身份匹配待登录记录，且 live 的 `refreshed_at` 严格晚于切换时刻
-/// （`record.updated_at`），且 `.logged-out` 已清除。owner 维持 `OfficialClient`，
-/// 因此该账号凭据从此只读、Shift 不写不刷。返回确认登录的账号 ID。
+/// （`record.updated_at`）。owner 维持 `OfficialClient`，因此该账号凭据从此只读、
+/// Shift 不写不刷。返回确认登录的账号 ID。
+///
+/// 不把 `.logged-out` 存在与否当作阻断条件：默认档清退凭据时会写这个标记让客户端停在
+/// 登录页，而官方客户端登录成功后不会主动删除本工具自建的标记；只有 live 凭据确实在
+/// 切换之后刷新了才算「用户亲自登录」，确认后再清理标记。
 pub fn note_client_login_confirmed(variant: WbVariant) -> Result<Option<String>, String> {
     let Some(root) = crate::modules::auth_file::read_auth_file(variant) else {
         return Ok(None);
     };
-    if crate::modules::auth_file::logout_marker_path(&variant.auth_file_path()).exists() {
-        return Ok(None);
-    }
     let Some(refreshed_at) = CredentialFreshness::of_auth_file(&root).refreshed_at() else {
         return Ok(None);
     };
@@ -792,6 +793,9 @@ pub fn note_client_login_confirmed(variant: WbVariant) -> Result<Option<String>,
             apply_client_login_confirmation(accounts, Some(&live_identity), Some(refreshed_at));
     })
     .map_err(|e| e.to_string())?;
+    if confirmed.is_some() {
+        let _ = crate::modules::auth_file::clear_logout_marker(&variant.auth_file_path());
+    }
     Ok(confirmed)
 }
 

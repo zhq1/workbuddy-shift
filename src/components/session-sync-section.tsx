@@ -5,12 +5,12 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   buildSelections,
+  defaultSelectionOf,
   isActionable,
   isDirectlySyncable,
   LinksSkeleton,
   LIST_MIN_H,
   SessionLinkCard,
-  shouldDefaultSelect,
   STATUS_MIN_H,
   type SessionLinksMeta,
 } from "@/components/session-link-shared";
@@ -55,6 +55,8 @@ interface Props {
   fetchPreview?: (targetAccountId: string) => Promise<SessionLinksPreview>;
   /** 默认勾选是否叠加「自动同步归档」用户偏好（WorkBuddy 专属；插件侧只认后端 `defaultChecked`）。 */
   autoArchiveDefault?: boolean;
+  /** 退出重登档：默认勾选所有可执行的未同步会话（含 diverge 覆盖），而不是仅后端 defaultChecked 的快进项。 */
+  selectAllUnsyncedByDefault?: boolean;
 }
 
 /**
@@ -67,7 +69,8 @@ interface Props {
  * - 默认勾选与可选模式全部来自后端：`defaultChecked` 为 true 才预先勾选，
  *   `availableModes` 为空（identical / ahead / unknown / 预览凭据不可用）一律禁选；
  *   WorkBuddy 侧额外叠加「自动同步归档」用户偏好（#165 方案 3）。
- * - `diverge` 默认不勾，需用户显式选择覆盖；覆盖风险常驻行内，不依赖展开或勾选。
+ * - `selectAllUnsyncedByDefault=true`（退出重登档）时，所有可执行未同步会话（含 `diverge`
+ *   覆盖）默认勾选；其余场景 `diverge` 默认不勾，需用户显式选择覆盖。
  * - 错误与存储不可用由父组件在 tab 之上常驻提示，本组件只保留对应的空态与重试入口。
  */
 export function SessionSyncSection({
@@ -80,6 +83,7 @@ export function SessionSyncSection({
   loggedOutHint = "未检测到当前登录账号，请先登录后再切换。",
   fetchPreview,
   autoArchiveDefault = false,
+  selectAllUnsyncedByDefault = false,
 }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -130,22 +134,23 @@ export function SessionSyncSection({
       .then((res) => {
         if (cancelled) return;
         setPreview(res);
-        // 默认勾选：后端 defaultChecked（如快进），加 WorkBuddy 用户开启偏好时的纯归档同步。
+        // 默认勾选：后端 defaultChecked（如快进），加 WorkBuddy 用户开启偏好时的纯归档同步；
+        // 退出重登档则默认勾选全部可执行未同步会话（含 diverge 覆盖）。
         const autoArchive = autoArchiveDefault && isDefaultArchiveSyncEnabled();
-        const defaults = new Set(
-          res.groups
-            .filter((group) => shouldDefaultSelect(group, autoArchive))
-            .map((g) => g.groupId),
-        );
-        // 上次勾选记忆：有记录时恢复仍存在且可勾选的组；没有记录时回落到后端默认勾选。
+        const defaults = defaultSelectionOf(res.groups, autoArchive, selectAllUnsyncedByDefault);
+        // 上次勾选记忆：有记录时恢复仍存在且可勾选的组；没有记录时回落到默认勾选。
+        // 退出重登档以「全部未同步默认勾选」为底线，记忆只做并集，不能把新未同步会话抹掉。
         // 只恢复 groupId，凭据由当前预览重新组装（旧 previewToken 不复用）。
         const saved = readRememberedSyncGroupIds(accountId, variant);
         const currentIds = res.groups.map((g) => g.groupId);
         const { kept, dropped } = restoreRememberedGroupIds(saved, currentIds);
         const actionableIds = new Set(res.groups.filter(isActionable).map((g) => g.groupId));
-        const initial = saved.length > 0
-          ? new Set(kept.filter((id) => actionableIds.has(id)))
-          : defaults;
+        const remembered = new Set(kept.filter((id) => actionableIds.has(id)));
+        const initial = selectAllUnsyncedByDefault
+          ? new Set([...defaults, ...remembered])
+          : saved.length > 0
+            ? remembered
+            : defaults;
         setChecked(initial);
         setDroppedRemembered(saved.length > 0 ? dropped : 0);
         persistChecked(initial, res.groups);
@@ -167,7 +172,7 @@ export function SessionSyncSection({
     // 预览拉取只看「弹窗开关 / 目标账号 / 档位 / 登录态 / 手动重试 / 数据源」；
     // onChange 只做状态回写，不进依赖，否则父组件每次重渲染都会重新拉预览。
     // fetchPreview 必须是稳定引用（模块级函数），否则会随重渲染反复拉取。
-  }, [open, accountId, variant, loggedIn, reloadToken, fetchPreview]);
+  }, [open, accountId, variant, loggedIn, reloadToken, fetchPreview, selectAllUnsyncedByDefault]);
 
   const groups = preview?.groups ?? [];
   // 能力判定不通过：整块不可用（后端执行时仍会强制检查能力）。
@@ -188,15 +193,18 @@ export function SessionSyncSection({
   }, [unsupported, groups.length, error, preview?.storeStatus, preview?.storeError, droppedRemembered]);
 
   const syncable = groups.filter(isDirectlySyncable);
+  /** 退出重登档全选覆盖全部可执行未同步会话；其余档只作用于可直接同步的快进项。 */
+  const allCandidates = selectAllUnsyncedByDefault ? groups.filter(isActionable) : syncable;
   const selectedCount = groups.filter((group) => isActionable(group) && checked.has(group.groupId)).length;
-  const selectedSyncableCount = syncable.filter((group) => checked.has(group.groupId)).length;
-  const allSyncableSelected = syncable.length > 0 && selectedSyncableCount === syncable.length;
+  const selectedCandidateCount = allCandidates.filter((group) => checked.has(group.groupId)).length;
+  const allCandidatesSelected =
+    allCandidates.length > 0 && selectedCandidateCount === allCandidates.length;
 
-  /** 全选/取消全选：只作用于可直接同步的会话；覆盖项必须单独勾选。 */
+  /** 全选/取消全选：作用域随 `selectAllUnsyncedByDefault` 切换。 */
   function toggleAllSyncable() {
     const updated = new Set(checked);
-    if (allSyncableSelected) syncable.forEach((group) => updated.delete(group.groupId));
-    else syncable.forEach((group) => updated.add(group.groupId));
+    if (allCandidatesSelected) allCandidates.forEach((group) => updated.delete(group.groupId));
+    else allCandidates.forEach((group) => updated.add(group.groupId));
     setChecked(updated);
     persistChecked(updated, groups);
     onChange({ selections: buildSelections(groups, updated), groups });
@@ -296,12 +304,20 @@ export function SessionSyncSection({
         <div className="space-y-2">
           <div className="flex items-center gap-2.5 px-1">
             <Checkbox
-              checked={allSyncableSelected ? true : selectedSyncableCount > 0 ? "indeterminate" : false}
-              disabled={disabled || syncable.length === 0}
+              checked={
+                allCandidatesSelected
+                  ? true
+                  : selectedCandidateCount > 0
+                    ? "indeterminate"
+                    : false
+              }
+              disabled={disabled || allCandidates.length === 0}
               onCheckedChange={() => toggleAllSyncable()}
-              aria-label="全选可直接同步的会话"
+              aria-label={selectAllUnsyncedByDefault ? "全选所有未同步会话" : "全选可直接同步的会话"}
             />
-            <span className="min-w-0 flex-1 text-sm font-medium">全选可直接同步的会话</span>
+            <span className="min-w-0 flex-1 text-sm font-medium">
+              {selectAllUnsyncedByDefault ? "全选所有未同步会话" : "全选可直接同步的会话"}
+            </span>
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
               {`已选 ${selectedCount} / ${groups.length}`}
             </span>
@@ -323,7 +339,11 @@ export function SessionSyncSection({
               />
             ))}
           </div>
-          <p className="px-1 text-xs text-muted-foreground">全选仅包含可直接同步的会话，覆盖需单独勾选。</p>
+          <p className="px-1 text-xs text-muted-foreground">
+            {selectAllUnsyncedByDefault
+              ? "默认已勾选所有未同步会话；覆盖项可单独取消勾选。"
+              : "全选仅包含可直接同步的会话，覆盖需单独勾选。"}
+          </p>
         </div>
       )}
     </section>

@@ -133,7 +133,7 @@ export function notifySwitchResult({
     const targetName = res.reloginAccount || nickname;
     const logoutHint =
       res.reloginMode === "kill_clear"
-        ? "已强退官方客户端并清除新账户凭据，客户端已重新打开"
+        ? "已清退官方认证文件中的新账户凭据（账号库保留只读副本，可读取凭据获取积分），客户端已打开"
         : res.clientLogoutClicked
           ? "已调用官方客户端退出按钮"
           : res.clientLogoutError

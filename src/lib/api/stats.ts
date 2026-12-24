@@ -23,7 +23,7 @@ import type {
 } from "../types";
 import { demoModeEnabled } from "../demo-mode";
 import { screenshotDemoResponse } from "../screenshot-demo/index";
-import { call, httpCall, isWebui } from "./core";
+import { call, httpCall, isWebui, variantArgs } from "./core";
 
 // ---------------------------------------------------------------------------
 // 阶段 3：签到 + token 刷新
@@ -225,6 +225,11 @@ export function getClientLaunchConfig(): Promise<ClientLaunchConfig> {
 
 export function saveClientLaunchConfig(config: ClientLaunchConfig): Promise<ClientLaunchConfig> {
   return call("save_client_launch_config", { config: config as unknown as Record<string, unknown> });
+}
+
+/** 打开切换弹窗前先退出老客户端进程（仅桌面端；退出重登档调用）。 */
+export function closeClientForSwitch(variant?: WbVariant): Promise<{ ok: boolean }> {
+  return call("close_client_for_switch", variantArgs(variant));
 }
 
 export function getAutoTravelConfig(): Promise<TravelConfig> {

@@ -321,3 +321,33 @@ fn operation_marker_begin_failure_does_not_panic() {
         "begin 失败后盘上不得留下标记"
     );
 }
+
+/// 退出重登策略矩阵：逐档 × no_launch × already_logged_in 全覆盖。
+#[test]
+fn resolve_relogin_plan_covers_every_mode_and_launch_combination() {
+    use crate::modules::config::ReloginMode;
+    use super::execute::{resolve_relogin_plan, ReloginPlan};
+
+    for mode in [ReloginMode::KillAndClear, ReloginMode::ClickLogout] {
+        for no_launch in [false, true] {
+            assert_eq!(
+                resolve_relogin_plan(true, mode, no_launch, false),
+                match mode {
+                    ReloginMode::KillAndClear => ReloginPlan::KillAndClear,
+                    ReloginMode::ClickLogout => ReloginPlan::ClickLogout,
+                },
+                "退出重登档必须打开客户端，不受 no_launch={no_launch} 限制"
+            );
+            assert_eq!(
+                resolve_relogin_plan(true, mode, no_launch, true),
+                ReloginPlan::Upstream { launch: !no_launch },
+                "目标已是当前 live 时是空操作切换，启动与否由 no_launch={no_launch} 决定"
+            );
+            assert_eq!(
+                resolve_relogin_plan(false, mode, no_launch, false),
+                ReloginPlan::Upstream { launch: !no_launch },
+                "off 档保留原作者逻辑，启动与否由 no_launch={no_launch} 决定"
+            );
+        }
+    }
+}

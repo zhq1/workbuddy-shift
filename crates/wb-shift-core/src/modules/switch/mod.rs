@@ -49,6 +49,16 @@ mod plan;
 pub use execute::{switch_account, switch_account_with_tasks};
 pub use plan::{recovery_blocking_detail, recovery_blocks_startup, recovery_report_json};
 
+/// 本地定制：切换弹窗打开前先退出老客户端进程，让用户在稳定的会话文件上
+/// 勾选同步内容；仅在退出重登档（`logout_on_switch=true`）由前端调用。
+///
+/// 幂等：弹窗阶段已关过进程时，切号主流程里的 `close_workbuddy` 是空操作。
+/// 只关进程、不改任何凭据与会话数据；`off` 档不调用，保持上游原逻辑。
+pub fn close_client_before_switch(variant: WbVariant) -> Result<Value, String> {
+    close_workbuddy(variant, 20)?;
+    Ok(json!({ "ok": true, "variant": variant.as_str(), "running": false }))
+}
+
 #[cfg(test)]
 mod tests {
     //! 编排层可注入纯函数的单测：切换全流程（关进程/写认证/启动）需真机验收，

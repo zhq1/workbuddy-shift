@@ -26,8 +26,9 @@ describe("ClientLaunchCard 开关 + 退出方式下拉框", () => {
     expect(html).toContain('id="client-launch-relogin-mode"');
     expect(html).toContain('aria-checked="true"');
     // 下拉选项由 Radix 在展开时渲染，静态 SSR 只断言默认选中的说明文案
-    expect(html).toContain("强退客户端、清除新账户凭据");
-    expect(html).toContain("清除新账户凭据并重新打开");
+    expect(html).toContain("清退官方认证文件中的新账户凭据");
+    expect(html).toContain("默认勾选全部未同步会话");
+    expect(html).toContain("可读取凭据获取积分");
   });
 
   it("本地定制徽标与高亮独立区分，文案含重新登录口径", () => {
@@ -46,7 +47,8 @@ describe("ClientLaunchCard 开关 + 退出方式下拉框", () => {
       "off",
     ]);
     expect(RELOGIN_SELECTION_LABELS.kill_clear).toContain("默认");
-    expect(RELOGIN_SELECTION_LABELS.click_logout).toContain("点击官方退出登录");
+    expect(RELOGIN_SELECTION_LABELS.kill_clear).toContain("清退凭据");
+    expect(RELOGIN_SELECTION_LABELS.click_logout).toContain("自动点击官方客户端退出登录");
     expect(RELOGIN_SELECTION_LABELS.off).toContain("关闭");
   });
 

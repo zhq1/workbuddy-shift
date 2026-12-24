@@ -238,6 +238,26 @@ export function shouldDefaultSelect(
 }
 
 /**
+ * 默认勾选集合（纯函数，逐项判定）。
+ *
+ * `selectAllUnsynced=true` 时所有可执行的未同步会话（含 `diverge` 覆盖项）默认勾选，
+ * 用于退出重登档「默认都需要勾选未同步的会话」；其余场景维持 `shouldDefaultSelect`。
+ */
+export function defaultSelectionOf(
+  groups: SessionLinkPreviewGroup[],
+  autoArchive: boolean,
+  selectAllUnsynced: boolean,
+): Set<string> {
+  return new Set(
+    groups
+      .filter((group) =>
+        selectAllUnsynced ? isActionable(group) : shouldDefaultSelect(group, autoArchive),
+      )
+      .map((group) => group.groupId),
+  );
+}
+
+/**
  * 组装提交给后端的同步选择：只有「用户勾选 + 后端给出模式与预览凭据」的组才发送。
  * 前端不推断模式，也不为禁选项补默认值。
  */

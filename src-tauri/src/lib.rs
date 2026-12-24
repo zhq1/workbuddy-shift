@@ -408,6 +408,7 @@ pub fn run() {
             commands::export_accounts_encrypted,
             commands::import_accounts_encrypted,
             commands::switch_account,
+            commands::close_client_for_switch,
             commands::list_sessions,
             commands::list_account_sessions,
             commands::list_workbuddy_projects,

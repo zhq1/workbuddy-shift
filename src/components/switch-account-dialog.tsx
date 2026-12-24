@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
@@ -66,6 +66,14 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
   /** 展开的节点：任务 / 空间 / 文件夹。默认全部收起。 */
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  /** 弹窗打开前先退出老客户端进程；此期间不拉会话与预览，避免读到运行中被改写的中间态。 */
+  const [preparing, setPreparing] = useState(false);
+  /** 本次弹窗是否已提前关过老客户端；取消时据此恢复拉起原客户端。 */
+  const closedForSwitchRef = useRef(false);
+  /** 是否已进入切换执行：执行后取消不再复原老客户端。 */
+  const switchStartedRef = useRef(false);
+  /** 配置读取失败时按默认档（退出重登）处理。 */
+  const [logoutOnSwitch, setLogoutOnSwitch] = useState(true);
   const [error, setError] = useState("");
   const [currentUid, setCurrentUid] = useState<string | null>(null);
   /**
@@ -142,9 +150,12 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
   });
 
   // 立即打开弹框；首次绘制前重置旧内容，两个 tab 各自加载数据。
+  // 退出重登档先关老客户端进程，再拉会话列表与关联会话预览（由 preparing 门控）。
   useLayoutEffect(() => {
     if (!open || !accountId) return;
     let cancelled = false;
+    closedForSwitchRef.current = false;
+    switchStartedRef.current = false;
     setSelected(new Set());
     setExpanded(new Set());
     setPermCheck(null);
@@ -166,19 +177,42 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
     setTab("links");
     // 预勾选只看偏好；真正生效仍然取决于用户这一次有没有保留勾选。
     setArchiveClaimed(isDefaultArchiveSyncEnabled());
+    setLogoutOnSwitch(true);
+    setPreparing(api.isDesktop());
     setLoadingSessions(true);
-    void api.listSessions(variant)
-      .then((res) => {
+    void (async () => {
+      try {
+        if (api.isDesktop()) {
+          const cfg = await api.getClientLaunchConfig();
+          if (cancelled) return;
+          setLogoutOnSwitch(cfg.logout_on_switch);
+          if (cfg.logout_on_switch) {
+            setProgress("正在关闭官方客户端…");
+            await api.closeClientForSwitch(variant);
+            if (cancelled) return;
+            closedForSwitchRef.current = true;
+          }
+        }
+      } catch (e) {
+        // 前置关进程失败不阻断弹窗：切号主流程仍会再次关进程并拒绝带运行中客户端写凭据。
+        if (!cancelled) setError(api.asError(e));
+      } finally {
+        if (!cancelled) {
+          setPreparing(false);
+          setProgress("");
+        }
+      }
+      try {
+        const res = await api.listSessions(variant);
         if (cancelled) return;
         setSessions(res.sessions);
         setCurrentUid(res.current);
-      })
-      .catch((e) => {
+      } catch (e) {
         if (!cancelled) setError(api.asError(e));
-      })
-      .finally(() => {
+      } finally {
         if (!cancelled) setLoadingSessions(false);
-      });
+      }
+    })();
     // 关闭时只取消回写，保留内容到退出动画结束。
     return () => { cancelled = true; };
   }, [open, accountId, variant]);
@@ -244,12 +278,14 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
     if (large.inspect(items, () => void runSwitch(true))) return;
     // 结果提示按复制 / 同步 / 恢复 / 临时备份的顺序逐项提示（与原实现一致）。
     notifySwitchResult({ result: res, account: account!, sessions, syncGroups, requestedCopy, requestedSync });
+    closedForSwitchRef.current = false;
     onOpenChange(false);
     onDone?.();
   }
 
   async function doSwitch() {
     if (!account || (projectSelected && !projectPlan)) return;
+    switchStartedRef.current = true;
     setBusy(true);
     setProgress("正在切换账号…");
     setError("");
@@ -294,6 +330,15 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
     }
   }
 
+
+  /** 取消弹窗时若已提前关掉老客户端、且未执行切换，恢复拉起原客户端。 */
+  function handleOpenChange(next: boolean) {
+    if (!next && closedForSwitchRef.current && !switchStartedRef.current) {
+      closedForSwitchRef.current = false;
+      void api.openClient("workbuddy", variant).catch(() => {});
+    }
+    onOpenChange(next);
+  }
 
   const copyCount = selected.size;
   const syncCount = linksToSync.length;
@@ -366,22 +411,26 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
   );
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
-        showCloseButton={!busy}
+        showCloseButton={!busy && !preparing}
         className="flex max-h-[min(90vh,calc(100vh-2rem))] min-w-0 flex-col gap-0 overflow-hidden p-0"
       >
         <DialogAutoHeight>
         <div className="flex max-h-[calc(min(90vh,100vh-2rem)-2px)] min-w-0 flex-col gap-4 p-6">
         <DialogHeader className="shrink-0">
           <DialogTitle>切换到「{account ? displayName(account) : "该账号"}」</DialogTitle>
-          <DialogDescription>切换时将重启 {variantAppName(accountVariant(account))}。</DialogDescription>
+          <DialogDescription>
+            {logoutOnSwitch
+              ? `切换前先退出 ${variantAppName(accountVariant(account))}，选择要同步的会话后完成切换并重新登录。`
+              : `切换时将重启 ${variantAppName(accountVariant(account))}。`}
+          </DialogDescription>
         </DialogHeader>
 
-        {busy && (
+        {(busy || preparing) && (
           <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 rounded-lg bg-background/85 backdrop-blur-sm">
             <Loader2 className="size-8 animate-spin text-primary" />
-            <p className="text-sm font-medium">{progress || "正在切换账号…"}</p>
+            <p className="text-sm font-medium">{preparing ? "正在关闭官方客户端…" : progress || "正在切换账号…"}</p>
             <p className="max-w-xs text-center text-xs text-muted-foreground">
               正在处理中，请勿关闭窗口
             </p>
@@ -496,11 +545,13 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
                 className="min-h-0 overflow-y-auto data-[state=inactive]:hidden data-[state=active]:animate-in data-[state=active]:fade-in-0 data-[state=active]:duration-150"
               >
                 <SessionSyncSection
-                  open={open}
+                  open={open && !preparing}
                   account={account}
-                  disabled={busy}
+                  disabled={busy || preparing}
                   // WorkBuddy 侧默认勾选叠加「自动同步归档」偏好（#165 方案 3）。
                   autoArchiveDefault
+                  // 退出重登档：默认勾选全部未同步会话（含覆盖项）；off 档保持原默认。
+                  selectAllUnsyncedByDefault={logoutOnSwitch}
                   onChange={(state) => {
                     setSyncSelections(state.selections);
                     setSyncGroups(state.groups);
@@ -542,10 +593,10 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
             )}
           </div>
           <div className="flex shrink-0 gap-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>
+            <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={busy || preparing}>
               取消
             </Button>
-            <Button onClick={requestConfirm} disabled={busy || (projectSelected && !projectPlan)}>
+            <Button onClick={requestConfirm} disabled={busy || preparing || (projectSelected && !projectPlan)}>
               {busy ? "切换中…" : "确认切换"}
             </Button>
           </div>

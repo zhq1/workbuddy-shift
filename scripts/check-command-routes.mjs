@@ -122,6 +122,8 @@ const DESKTOP_ONLY = new Set([
   // 配置落在本机 client_launch_config.json，WebUI 无对应业务路由。
   "get_client_launch_config",
   "save_client_launch_config",
+  // 「切换弹窗打开前先退出老客户端」同样是桌面窗口语义，WebUI 不映射本机进程关闭路由。
+  "close_client_for_switch",
 ]);
 const mapped = new Set(routes.map((r) => r.command));
 for (const name of registeredSet) {

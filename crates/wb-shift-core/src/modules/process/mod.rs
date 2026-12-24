@@ -478,6 +478,24 @@ pub fn launch_workbuddy(variant: WbVariant, progress: Option<&dyn Fn(&str)>) -> 
         let _ = (variant, progress);
         return Ok(());
     }
+    launch_workbuddy_inner(variant, progress)
+}
+
+/// 退出重登场景专用启动：必须拉起客户端让用户手动登录，
+/// 不受「切换产品后自动打开客户端」（`no_launch`）开关限制。
+///
+/// `off` 档（保留原作者逻辑）仍走 [`launch_workbuddy`]，由该开关控制是否启动。
+pub fn launch_workbuddy_for_relogin(
+    variant: WbVariant,
+    progress: Option<&dyn Fn(&str)>,
+) -> Result<(), String> {
+    launch_workbuddy_inner(variant, progress)
+}
+
+fn launch_workbuddy_inner(
+    variant: WbVariant,
+    progress: Option<&dyn Fn(&str)>,
+) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         launch_workbuddy_macos(variant, progress)

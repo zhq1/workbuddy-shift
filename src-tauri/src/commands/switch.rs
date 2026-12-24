@@ -5,6 +5,7 @@
 use serde_json::json;
 use serde_json::Value;
 use tauri::Emitter;
+use wb_shift_core::modules::variant::WbVariant;
 use wb_shift_core::modules::{session, switch};
 
 /// POST /api/switch —— 切换账号（备份 → 关进程 → 恢复/复制/同步会话 → 写认证 → 重启）。
@@ -117,6 +118,18 @@ pub async fn switch_account(
         }
         Err(error) => Err(error),
     }
+}
+
+/// 本地定制：打开切换弹窗前先退出老客户端进程，让用户在稳定的会话文件上勾选同步内容。
+///
+/// 仅桌面端使用（WebUI 没有本机客户端进程语义）；`off` 档不调用。
+/// async + spawn_blocking：关进程要等数十秒，不得阻塞 Tauri 主线程。
+#[tauri::command]
+pub async fn close_client_for_switch(variant: Option<String>) -> Result<Value, String> {
+    let variant = WbVariant::parse(variant.as_deref());
+    tauri::async_runtime::spawn_blocking(move || switch::close_client_before_switch(variant))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// 是否为需要自动脱离重启的拒绝：self_guard 三类文案，或 CLI 身份核实无法读取的拒绝。
