@@ -34,7 +34,10 @@ const MACOS_ACCESSIBILITY_HINT: &str = "缺少 macOS 辅助功能授权：打开
 ///
 /// `account_hint` 为当前账号显示名，用于从左下角多个按钮中定位账户入口。
 /// 返回实际点击到的按钮文案；失败时返回可读原因（调用方必须提示用户手动退出，不得吞掉）。
-pub fn click_client_logout(variant: WbVariant, account_hint: Option<&str>) -> Result<String, String> {
+pub fn click_client_logout(
+    variant: WbVariant,
+    account_hint: Option<&str>,
+) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
         click_macos(variant, account_hint)
@@ -239,7 +242,11 @@ fn click_macos(variant: WbVariant, account_hint: Option<&str>) -> Result<String,
         }
         return Err(format!(
             "调用官方客户端退出按钮失败（请检查系统辅助功能授权，或在客户端手动退出登录）：{}",
-            if stderr.is_empty() { "未知错误" } else { &stderr }
+            if stderr.is_empty() {
+                "未知错误"
+            } else {
+                &stderr
+            }
         ));
     }
     if let Some(reason) = stdout.strip_prefix("ERR:") {
@@ -358,7 +365,11 @@ Write-Output ($hit + '（已确认）')
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(format!(
             "调用官方客户端退出按钮失败，请在客户端手动退出登录：{}",
-            if stderr.is_empty() { "未知错误" } else { &stderr }
+            if stderr.is_empty() {
+                "未知错误"
+            } else {
+                &stderr
+            }
         ));
     }
     if let Some(reason) = stdout.strip_prefix("ERR:") {
@@ -422,11 +433,18 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn swift_script_compiles() {
-        let output = run_swift_stdin(macos_swift_script(), &["com.example.nonexistent.client", "zhq"], 120)
-            .expect("swift 应可用");
+        let output = run_swift_stdin(
+            macos_swift_script(),
+            &["com.example.nonexistent.client", "zhq"],
+            120,
+        )
+        .expect("swift 应可用");
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stdout.starts_with("ERR:官方客户端未运行"), "stderr={stderr}");
+        assert!(
+            stdout.starts_with("ERR:官方客户端未运行"),
+            "stderr={stderr}"
+        );
     }
 
     #[cfg(target_os = "windows")]
