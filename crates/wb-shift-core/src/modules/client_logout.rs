@@ -76,6 +76,7 @@ fn macos_swift_script() -> &'static str {
     r#"import ApplicationServices
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 
 func attr(_ el: AXUIElement, _ name: String) -> AnyObject? {
@@ -95,7 +96,12 @@ func esc() {
     CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false)?.post(tap: .cghidEventTap)
 }
 func redButton(in rect: CGRect) -> (CGFloat, CGFloat, Int)? {
-    guard let cg = CGDisplayCreateImage(CGMainDisplayID()) else { return nil }
+    // CGDisplayCreateImage 在 macOS 15 SDK 被标为 obsoleted（Swift 直接调用无法通过编译），
+    // 运行期经 dlsym 取符号，保留相同像素定位行为并兼容 Xcode 16.4+ 的 macOS 15 SDK。
+    typealias CreateImageFn = @convention(c) (CGDirectDisplayID) -> CGImage?
+    guard let sym = dlsym(nil, "CGDisplayCreateImage") else { return nil }
+    let createImage = unsafeBitCast(sym, to: CreateImageFn.self)
+    guard let cg = createImage(CGMainDisplayID()) else { return nil }
     let ptr = CFDataGetBytePtr(cg.dataProvider!.data)!, bpr = cg.bytesPerRow
     var sx = 0.0, sy = 0.0, n = 0
     for y in max(0, Int(rect.minY))..<min(cg.height, Int(rect.maxY)) {
