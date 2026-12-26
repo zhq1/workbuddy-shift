@@ -97,7 +97,7 @@ jobs:
       - name: Open conflict issue
         if: steps.detect.outputs.changed == 'true' && steps.replay.outputs.conflict == 'true' && inputs.dry_run != true
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNC_PAT || secrets.GITHUB_TOKEN }}
           BASE: ${{ steps.detect.outputs.base }}
           UP_HEAD: ${{ steps.detect.outputs.up_head }}
           SHA: ${{ steps.replay.outputs.conflict_sha }}
@@ -120,9 +120,12 @@ jobs:
           本次自动同步已中止，不建 Release、不覆盖产物。
           EOF
           )
-          gh issue create \
+          # 冲突是预期的安全中止，不应因 Issue 权限不足把工作流标红；详情已在日志中输出。
+          if ! gh issue create \
             --title "sync-upstream: 上游合并冲突，需人工处理" \
-            --body "$BODY"
+            --body "$BODY"; then
+            echo "::warning::无法创建冲突 Issue（token 缺少 createIssue 权限）；main 与 Release 未改动，冲突详情见上方日志。"
+          fi
 
       - name: Bump version when upstream did not
         id: version
