@@ -77,7 +77,8 @@ jobs:
           set -e
           BASE="${{ steps.detect.outputs.base }}"
           git checkout -B "$SYNC_BRANCH" upstream/main
-          mapfile -t PATCHES < <(git rev-list --reverse "$BASE..main")
+          # 排除 merge commit：上游提交已在 upstream/main 基线内，cherry-pick 合并节点会失败且无意义。
+          mapfile -t PATCHES < <(git rev-list --reverse --no-merges "$BASE..main")
           echo "定制补丁 ${#PATCHES[@]} 个："
           for sha in "${PATCHES[@]}"; do
             echo "  $sha $(git log -1 --format=%s "$sha")"
