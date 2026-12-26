@@ -29,8 +29,11 @@ const PENDING_WRITES_HINT: &str =
 pub(crate) enum ReloginPlan {
     /// 原作者逻辑：切走存快照、切回免重登；是否启动客户端受 `no_launch` 控制。
     Upstream { launch: bool },
-    /// 默认档：会话同步完成后清退官方认证文件中的新账户凭据（账号库副本保留只读供查积分），
-    /// 再打开客户端让用户手动登录；不受 `no_launch` 控制。
+    /// 默认档：强退老客户端 → 取回老账户 live 明文凭据到 Shift → 同步会话后吊销新账户凭据
+    /// （账号库副本只读供查积分）→ 打开客户端让用户手动登录；不受 `no_launch` 控制。
+    ReclaimAndClear,
+    /// 强退老客户端并吊销老账户凭据 → 同步会话后吊销新账户凭据 → 打开客户端手动登录；
+    /// 不受 `no_launch` 控制。
     KillAndClear,
     /// 会话同步完成后写入新账户凭据并打开客户端，等稳定后自动点击官方「退出登录」；
     /// 不受 `no_launch` 控制。
@@ -50,6 +53,7 @@ pub(crate) fn resolve_relogin_plan(
         return ReloginPlan::Upstream { launch: !no_launch };
     }
     match relogin_mode {
+        ReloginMode::ReclaimAndClear => ReloginPlan::ReclaimAndClear,
         ReloginMode::KillAndClear => ReloginPlan::KillAndClear,
         ReloginMode::ClickLogout => ReloginPlan::ClickLogout,
     }
@@ -539,17 +543,39 @@ pub fn switch_account_with_tasks(
     );
     let relogin_on_switch = !matches!(plan, ReloginPlan::Upstream { .. });
     if relogin_on_switch {
-        // 旧账户已退出：作废旧账户登录态快照并记 Revoked（0 RT，已退出，需重新登录）。
         // 会话/设置/定时任务同步已在上方照常完成，不因退出而跳过。
         if let Some(previous) = previous_live
             .as_ref()
             .filter(|previous| account::get_str(previous, "id") != target_id)
         {
-            credential_owner::handoff::forget(previous);
-            credential_owner::note_client_logout(previous)
-                .map_err(|error| format!("无法记录旧账户退出状态（已暂停切换）：{error}"))?;
+            if matches!(plan, ReloginPlan::ReclaimAndClear) {
+                // 默认档：老客户端已强退，取回老账户 live 明文凭据到 Shift 并交回所有权。
+                // 只有明文验证通过才交回 Shift；信封 / 读不出时降级 Revoked，绝不拿旧副本写入。
+                match credential_owner::adopt_live_credentials(previous) {
+                    Some(adopted) if account::upsert_account(&adopted).is_ok() => {
+                        credential_owner::handoff::forget(previous);
+                        credential_owner::note_client_reclaimed(previous, &adopted).map_err(
+                            |error| format!("无法记录老账户凭据取回状态（已暂停切换）：{error}"),
+                        )?;
+                        previous_live_verified = true;
+                        eprintln!("[switch] 已取回老账户客户端凭据到 Shift");
+                    }
+                    _ => {
+                        credential_owner::handoff::forget(previous);
+                        credential_owner::note_client_logout(previous).map_err(|error| {
+                            format!("无法记录旧账户退出状态（已暂停切换）：{error}")
+                        })?;
+                        eprintln!("[switch] 老账户 live 凭据无法明文取回，已降级吊销");
+                    }
+                }
+            } else {
+                // 其余退出重登档：作废旧账户登录态快照并记 Revoked（0 RT，已退出，需重新登录）。
+                credential_owner::handoff::forget(previous);
+                credential_owner::note_client_logout(previous)
+                    .map_err(|error| format!("无法记录旧账户退出状态（已暂停切换）：{error}"))?;
+            }
         }
-        eprintln!("[switch] 已退出旧账户并刷新状态，准备替入目标账户凭据");
+        eprintln!("[switch] 已退出旧账户并刷新状态，准备处理目标账户凭据");
     }
     // **先落所有权意图，再写认证文件**：写回成功后到状态记录之间若进程崩溃，盘上会
     // 出现「live 已交给客户端、owner 仍是 shift」的窗口 —— 下一次续期就会拿旧副本去刷。
@@ -592,11 +618,14 @@ pub fn switch_account_with_tasks(
     }
     let mut restored_from_snapshot = false;
     if !already_logged_in {
-        // 默认档 `kill_clear`：会话同步已完成，直接清退官方认证文件中的新账户凭据并写
-        // `.logged-out`，**绝不把新账户凭据写进官方客户端**。账号库副本保留，所有权记为
-        // `official_client / needs_client_login`：WorkBuddy 拿不到这份凭据，Shift 也不发 RT、
-        // 不写凭据，但仍可读取账号库凭据查询积分。客户端随后打开，等用户亲自登录。
-        if matches!(plan, ReloginPlan::KillAndClear) {
+        // `reclaim_clear`（默认）与 `kill_clear`：会话同步已完成，直接清退官方认证文件中的
+        // 新账户凭据并写 `.logged-out`，**绝不把新账户凭据写进官方客户端**。账号库副本保留，
+        // 所有权记为 `official_client / needs_client_login`：WorkBuddy 拿不到这份凭据，Shift
+        // 也不发 RT、不写凭据，但仍可读取账号库凭据查询积分。客户端随后打开，等用户亲自登录。
+        if matches!(
+            plan,
+            ReloginPlan::KillAndClear | ReloginPlan::ReclaimAndClear
+        ) {
             progress("正在清退新账户凭据…");
             auth_file::clear_credentials_for_variant(variant)?;
         } else {
@@ -644,8 +673,8 @@ pub fn switch_account_with_tasks(
                     launch_workbuddy(variant, Some(&progress))?;
                 }
             }
-            // 默认档：凭据已清退，打开客户端让用户手动登录（不受 no_launch 限制）。
-            ReloginPlan::KillAndClear => {
+            // 默认档与 `kill_clear`：凭据已清退，打开客户端让用户手动登录（不受 no_launch 限制）。
+            ReloginPlan::KillAndClear | ReloginPlan::ReclaimAndClear => {
                 progress("正在打开官方客户端，请手动登录…");
                 crate::modules::process::launch_workbuddy_for_relogin(variant, Some(&progress))?;
                 // 打开后重写基线：只有用户亲自登录带来的凭据刷新才算「登录成功」。

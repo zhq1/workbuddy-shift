@@ -30,10 +30,10 @@ pub use gate::{
     client_login_pending, commit_refresh_success, credential_fingerprint_of,
     finish_inflight_attempt, forget_account, gate_block_user_message, gate_rt_request,
     load_renewal_role_with_defaults, note_client_login_confirmed, note_client_login_pending,
-    note_client_logout, note_handoff_snapshot, note_import, note_import_local, note_live_rotated,
-    note_oauth_relogin, note_relogin_required, note_switch_intent, note_switch_outcome,
-    owner_state_lookup, record_refresh_response_unknown, record_refresh_revoked,
-    renewal_ownership_snapshot, save_renewal_role, switch_precondition,
+    note_client_logout, note_client_reclaimed, note_handoff_snapshot, note_import,
+    note_import_local, note_live_rotated, note_oauth_relogin, note_relogin_required,
+    note_switch_intent, note_switch_outcome, owner_state_lookup, record_refresh_response_unknown,
+    record_refresh_revoked, renewal_ownership_snapshot, save_renewal_role, switch_precondition,
     switch_precondition_with_handoff, OwnerLookup, RtBlock, RtGateDecision,
 };
 pub use store::{

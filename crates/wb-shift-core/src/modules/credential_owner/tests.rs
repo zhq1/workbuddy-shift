@@ -797,3 +797,37 @@ fn client_login_confirmation_ignores_other_owner_states() {
         assert_eq!(accounts.get(&identity).expect("记录").owner, owner);
     }
 }
+
+/// 本地定制默认档 `reclaim_clear`：老账户 live 明文取回后交回 Shift，
+/// 即使此前是 Revoked 也凭「明文 live 验证通过」恢复，且指纹对齐当前代。
+#[tokio::test]
+async fn client_reclaimed_returns_ownership_to_shift() {
+    let _env = lock_env().await;
+    let sandbox = Sandbox::new("client-reclaimed");
+    let previous = shift_account("acc-old", "rt-old");
+    let mut adopted = previous.clone();
+    adopted["refresh_token"] = json!("rt-live-reclaimed");
+    sandbox.account(&adopted);
+
+    note_client_logout(&previous).expect("先按已退出记吊销");
+    let identity = store::account_key(&previous).expect("旧账号键");
+    note_client_reclaimed(&previous, &adopted).expect("记录取回老账户凭据");
+
+    match store::read_owner_file() {
+        store::OwnerFileState::Loaded(accounts) => {
+            let record = accounts.get(&identity).expect("旧账户记录");
+            assert_eq!(record.owner, OwnerState::Shift);
+            assert_eq!(record.fingerprint, fingerprint(&adopted));
+            assert_eq!(record.reason, "");
+            assert!(record.generation >= 1);
+        }
+        other => panic!("owner 文件不可读：{other:?}"),
+    }
+    assert!(
+        matches!(
+            check_rt_request_readonly(&adopted, None),
+            RtGateDecision::Allow { .. }
+        ),
+        "取回后的老账户应可由 Shift 正常续期"
+    );
+}

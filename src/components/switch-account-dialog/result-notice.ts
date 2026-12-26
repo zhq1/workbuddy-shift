@@ -132,9 +132,11 @@ export function notifySwitchResult({
   if (res.needsRelogin) {
     const targetName = res.reloginAccount || nickname;
     const logoutHint =
-      res.reloginMode === "kill_clear"
-        ? "已清退官方认证文件中的新账户凭据（账号库保留只读副本，可读取凭据获取积分），客户端已打开"
-        : res.clientLogoutClicked
+      res.reloginMode === "reclaim_clear"
+        ? "已取回老账户客户端凭据到 Shift，已清退官方认证文件中的新账户凭据（账号库保留只读副本，可读取凭据获取积分），客户端已打开"
+        : res.reloginMode === "kill_clear"
+          ? "已吊销老账户客户端凭据，已清退官方认证文件中的新账户凭据（账号库保留只读副本，可读取凭据获取积分），客户端已打开"
+          : res.clientLogoutClicked
           ? "已调用官方客户端退出按钮"
           : res.clientLogoutError
             ? `自动退出失败（${res.clientLogoutError}），请先在官方客户端手动点击「退出登录」`

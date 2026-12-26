@@ -31,16 +31,25 @@ describe("notifySwitchResult：切换前退出并重新登录（本地定制）"
     for (const fn of Object.values(toastMock)) fn.mockReset();
   });
 
-  it("默认档清退凭据并提示目标账户手动登录，不误报已自动登录", () => {
-    notify({ needsRelogin: true, reloginAccount: "新切入账户", reloginMode: "kill_clear" });
+  it("默认档取回老凭据并吊销新凭据，提示目标账户手动登录", () => {
+    notify({ needsRelogin: true, reloginAccount: "新切入账户", reloginMode: "reclaim_clear" });
     expect(toastMock.success).toHaveBeenCalledTimes(1);
     const [title, opts] = toastMock.success.mock.calls[0] as [string, { description?: string }];
     expect(title).toContain("已退出原账户");
     expect(title).toContain("新切入账户");
     expect(opts.description).toContain("需要登录客户端");
+    expect(opts.description).toContain("已取回老账户客户端凭据到 Shift");
     expect(opts.description).toContain("已清退官方认证文件中的新账户凭据");
     expect(opts.description).toContain("可读取凭据获取积分");
     expect(opts.description).not.toContain("已重启为目标账号");
+  });
+
+  it("吊销老凭据档提示已吊销老账户并清退新账户凭据", () => {
+    notify({ needsRelogin: true, reloginAccount: "新切入账户", reloginMode: "kill_clear" });
+    const [, opts] = toastMock.success.mock.calls[0] as [string, { description?: string }];
+    expect(opts.description).toContain("已吊销老账户客户端凭据");
+    expect(opts.description).toContain("已清退官方认证文件中的新账户凭据");
+    expect(opts.description).toContain("可读取凭据获取积分");
   });
 
   it("自动点击档提示手动点击官方退出登录", () => {

@@ -8,20 +8,23 @@ import type { ClientLaunchConfig, ReloginMode } from "@/lib/types";
 
 import { SettingsFieldRow, SettingsGroup } from "./rows";
 
-/** 下拉框三档：两种退出重登方式 + 关闭（保留原版行为）。 */
-export type ReloginSelection = Exclude<ReloginMode, never> | "off";
+/** 下拉框四档：三种退出重登方式 + 关闭（保留原版行为）。 */
+export type ReloginSelection = ReloginMode | "off";
 
 export const RELOGIN_SELECTION_LABELS: Record<ReloginSelection, string> = {
-  kill_clear: "强退客户端并清退凭据（默认）",
-  click_logout: "自动点击官方客户端退出登录",
+  reclaim_clear: "退出客户端，取回老凭据并吊销新凭据（默认）",
+  kill_clear: "退出客户端，吊销老账户客户端凭据",
+  click_logout: "点击退出老账户客户端，同步后新账户再点击退出",
   off: "关闭（保留原版，切回免重登）",
 };
 
 export const RELOGIN_SELECTION_DESCRIPTIONS: Record<ReloginSelection, string> = {
+  reclaim_clear:
+    "先强退老客户端并把老账户的客户端凭据取回到 Shift（老账户由本机持有、可续期）；默认勾选全部未同步会话；确认后后台同步两个账户的会话，随后吊销新账户凭据（官方认证文件清空并写 .logged-out，账号库保留只读副本，可读取凭据获取积分），打开客户端让用户手动登录。不依赖辅助功能授权，不受「切换产品后自动打开客户端」控制；登录后卡片显示「已被客户端占用」，凭据只读不可写。",
   kill_clear:
-    "先退出老客户端并默认勾选全部未同步会话；确认后后台同步两个账户的会话，直接清退官方认证文件中的新账户凭据（账号库保留只读副本，可读取凭据获取积分），打开客户端让用户手动登录。不依赖辅助功能授权，不受「切换产品后自动打开客户端」控制；登录后卡片显示「已被客户端占用」，凭据只读不可写。",
+    "先强退老客户端并吊销老账户客户端凭据（老账户记已吊销，需重新 OAuth 登录）；默认勾选全部未同步会话；确认后后台同步两个账户的会话，随后吊销新账户凭据（账号库保留只读副本，可读取凭据获取积分），打开客户端让用户手动登录。不依赖辅助功能授权，不受「切换产品后自动打开客户端」控制。",
   click_logout:
-    "先退出老客户端并默认勾选全部未同步会话；确认后后台同步两个账户的会话，将新账户凭据写入并启动客户端，等稳定后自动点左下角账户入口 →「退出登录」→ 确认弹窗（需 macOS 辅助功能授权 / Windows UIAutomation），随后等用户自己登录。不受「切换产品后自动打开客户端」控制；登录成功后凭据只读不可写。",
+    "先强退老客户端并吊销老账户客户端凭据；默认勾选全部未同步会话；确认后后台同步两个账户的会话，将新账户凭据写入并启动客户端，等稳定后自动点左下角账户入口 →「退出登录」→ 确认弹窗（需 macOS 辅助功能授权 / Windows UIAutomation），随后等用户自己登录。不受「切换产品后自动打开客户端」控制；登录成功后凭据只读不可写。",
   off: "保留上游原版行为：切走时保存登录态快照、切回免重登，不主动退出账户；是否打开客户端受「切换产品后自动打开客户端」控制。",
 };
 
@@ -33,10 +36,11 @@ export function mergeClientLaunchConfig(
   return { ...cfg, ...patch };
 }
 
-/** 配置 → 下拉框选中值（向后兼容缺少 relogin_mode 的旧配置）。 */
-export function reloginSelectionOf(cfg?: ClientLaunchConfig | null): ReloginSelection {
-  if (cfg && !cfg.logout_on_switch) return "off";
-  return cfg?.relogin_mode === "click_logout" ? "click_logout" : "kill_clear";
+/** 配置 → 下拉框选中值（向后兼容缺少 relogin_mode 的旧配置，回落到新默认）。 */
+export function reloginSelectionOf(cfg?: Partial<ClientLaunchConfig> | null): ReloginSelection {
+  if (cfg && cfg.logout_on_switch === false) return "off";
+  const mode = cfg?.relogin_mode;
+  return mode === "kill_clear" || mode === "click_logout" ? mode : "reclaim_clear";
 }
 
 /** 下拉框选中值 → 配置补丁。 */
@@ -52,8 +56,9 @@ export function configFromReloginSelection(
  * 本地定制：切换产品/账号时的客户端启动与退出重登行为。
  *
  * - 自动打开客户端（`no_launch=false`，默认）：仅控制 `off` 档是否拉起官方客户端。
- * - 退出重登方式（下拉框，默认「强退客户端并清退凭据」）：
- *   - `kill_clear`：先关老进程 → 默认勾选未同步会话 → 同步两账户会话 → 清退官方认证文件中的新账户凭据（账号库只读可查积分）→ 打开客户端手动登录；
+ * - 退出重登方式（下拉框，默认「取回老凭据并吊销新凭据」）：
+ *   - `reclaim_clear`：先关老进程 → 取回老账户 live 明文凭据到 Shift → 默认勾选未同步会话 → 同步两账户会话 → 吊销新账户凭据（账号库只读可查积分）→ 打开客户端手动登录；
+ *   - `kill_clear`：先关老进程 → 吊销老账户凭据 → 默认勾选未同步会话 → 同步两账户会话 → 吊销新账户凭据 → 打开客户端手动登录；
  *   - `click_logout`：先关老进程 → 默认勾选未同步会话 → 同步两账户会话 → 写入新账户凭据并打开客户端 → 自动点击官方「退出登录」→ 等用户手动登录；
  *   - `off`：保留原版行为（存快照、切回免重登），是否打开客户端受上方开关控制。
  *

@@ -328,11 +328,16 @@ fn resolve_relogin_plan_covers_every_mode_and_launch_combination() {
     use crate::modules::config::ReloginMode;
     use super::execute::{resolve_relogin_plan, ReloginPlan};
 
-    for mode in [ReloginMode::KillAndClear, ReloginMode::ClickLogout] {
+    for mode in [
+        ReloginMode::ReclaimAndClear,
+        ReloginMode::KillAndClear,
+        ReloginMode::ClickLogout,
+    ] {
         for no_launch in [false, true] {
             assert_eq!(
                 resolve_relogin_plan(true, mode, no_launch, false),
                 match mode {
+                    ReloginMode::ReclaimAndClear => ReloginPlan::ReclaimAndClear,
                     ReloginMode::KillAndClear => ReloginPlan::KillAndClear,
                     ReloginMode::ClickLogout => ReloginPlan::ClickLogout,
                 },

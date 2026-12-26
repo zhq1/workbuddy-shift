@@ -18,7 +18,7 @@ import {
  * 选择/保存/失败回滚由交互层实现，见 onToggle。
  */
 describe("ClientLaunchCard 开关 + 退出方式下拉框", () => {
-  it("渲染自动打开开关与退出方式下拉框，默认强退并清除凭据", () => {
+  it("渲染自动打开开关与退出方式下拉框，默认取回老凭据并吊销新凭据", () => {
     const html = renderToStaticMarkup(createElement(ClientLaunchCard));
     expect(html).toContain('aria-label="切换产品后自动打开客户端"');
     expect(html).toContain('aria-label="切换产品后自动退出账户并重新登录"');
@@ -26,7 +26,7 @@ describe("ClientLaunchCard 开关 + 退出方式下拉框", () => {
     expect(html).toContain('id="client-launch-relogin-mode"');
     expect(html).toContain('aria-checked="true"');
     // 下拉选项由 Radix 在展开时渲染，静态 SSR 只断言默认选中的说明文案
-    expect(html).toContain("清退官方认证文件中的新账户凭据");
+    expect(html).toContain("取回到 Shift");
     expect(html).toContain("默认勾选全部未同步会话");
     expect(html).toContain("可读取凭据获取积分");
   });
@@ -40,15 +40,17 @@ describe("ClientLaunchCard 开关 + 退出方式下拉框", () => {
     expect(html).not.toContain("再交割新账户凭据");
   });
 
-  it("三档下拉选项文案齐全", () => {
+  it("四档下拉选项文案齐全，默认档为 reclaim_clear", () => {
     expect(Object.keys(RELOGIN_SELECTION_LABELS)).toEqual([
+      "reclaim_clear",
       "kill_clear",
       "click_logout",
       "off",
     ]);
-    expect(RELOGIN_SELECTION_LABELS.kill_clear).toContain("默认");
-    expect(RELOGIN_SELECTION_LABELS.kill_clear).toContain("清退凭据");
-    expect(RELOGIN_SELECTION_LABELS.click_logout).toContain("自动点击官方客户端退出登录");
+    expect(RELOGIN_SELECTION_LABELS.reclaim_clear).toContain("默认");
+    expect(RELOGIN_SELECTION_LABELS.reclaim_clear).toContain("取回老凭据");
+    expect(RELOGIN_SELECTION_LABELS.kill_clear).toContain("吊销老账户客户端凭据");
+    expect(RELOGIN_SELECTION_LABELS.click_logout).toContain("点击退出老账户客户端");
     expect(RELOGIN_SELECTION_LABELS.off).toContain("关闭");
   });
 
@@ -56,26 +58,31 @@ describe("ClientLaunchCard 开关 + 退出方式下拉框", () => {
     const base: ClientLaunchConfig = {
       no_launch: false,
       logout_on_switch: true,
-      relogin_mode: "kill_clear",
+      relogin_mode: "reclaim_clear",
     };
-    expect(reloginSelectionOf(base)).toBe("kill_clear");
-    expect(reloginSelectionOf(null)).toBe("kill_clear");
+    expect(reloginSelectionOf(base)).toBe("reclaim_clear");
+    expect(reloginSelectionOf(null)).toBe("reclaim_clear");
+    expect(reloginSelectionOf({ ...base, relogin_mode: "kill_clear" })).toBe("kill_clear");
     expect(reloginSelectionOf({ ...base, relogin_mode: "click_logout" })).toBe("click_logout");
     expect(reloginSelectionOf({ ...base, logout_on_switch: false })).toBe("off");
+    expect(reloginSelectionOf({ no_launch: false, logout_on_switch: true })).toBe("reclaim_clear");
 
-    expect(configFromReloginSelection(base, "click_logout")).toEqual({
-      no_launch: false,
-      logout_on_switch: true,
-      relogin_mode: "click_logout",
-    });
+    for (const mode of ["reclaim_clear", "kill_clear", "click_logout"] as const) {
+      expect(configFromReloginSelection(base, mode)).toEqual({
+        no_launch: false,
+        logout_on_switch: true,
+        relogin_mode: mode,
+      });
+    }
     expect(configFromReloginSelection(base, "off")).toEqual({
       no_launch: false,
       logout_on_switch: false,
+      relogin_mode: "reclaim_clear",
+    });
+    expect(configFromReloginSelection({ ...base, logout_on_switch: false }, "kill_clear")).toEqual({
+      ...base,
       relogin_mode: "kill_clear",
     });
-    expect(configFromReloginSelection({ ...base, logout_on_switch: false }, "kill_clear")).toEqual(
-      base,
-    );
   });
 
   it("合并单项改动保留另一字段", () => {

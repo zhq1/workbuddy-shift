@@ -694,6 +694,39 @@ pub fn note_client_logout(previous: &Value) -> io::Result<()> {
     Ok(())
 }
 
+/// 本地定制默认档 `reclaim_clear`：老账户的 live 明文凭据已取回账号库，
+/// 客户端已强退不再占用该账号，因此把老账户所有权交回 Shift（允许本机写/刷）。
+///
+/// 仅当 `adopted` 确为明文 live 回填结果时调用；信封 / 读不出时必须改走
+/// [`note_client_logout`]（Revoked），不得凭账号库旧副本解除吊销或抢写。
+/// 指纹与 jti 取 `adopted` 的当前代，保证后续 `check_rt_request_readonly` 不会误判
+/// `generation_mismatch`。
+pub fn note_client_reclaimed(previous: &Value, adopted: &Value) -> io::Result<()> {
+    let Some(identity) = store::account_key(previous).or_else(|| store::account_key(adopted))
+    else {
+        return Ok(());
+    };
+    let updated_at = now_ms();
+    let fingerprint = store::fingerprint_of(adopted);
+    let jti = store::rt_jti_prefix(adopted);
+    store::update_owner_file(|accounts| {
+        let record = accounts
+            .entry(identity.clone())
+            .or_insert_with(|| default_record(adopted, updated_at));
+        record.owner = OwnerState::Shift;
+        record.fingerprint = fingerprint.clone();
+        record.rt_jti_prefix = jti.clone();
+        record.updated_at = updated_at;
+        record.updated_by = "switch".to_string();
+        record.reason = String::new();
+        if record.generation == 0 {
+            record.generation = 1;
+        }
+    })?;
+    clear_inflight(&identity);
+    Ok(())
+}
+
 /// 本地定制：新账户凭据已替入并调用官方客户端退出按钮，等待用户亲自登录。
 ///
 /// `owner=OfficialClient` 保证 Shift 不发 RT、不写该账号凭据（凭据只读）；
