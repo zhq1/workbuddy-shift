@@ -18,6 +18,49 @@
     }
 
     #[test]
+    fn session_json_uses_real_refresh_expiry_and_refreshed_at() {
+        let acc = json!({
+            "uid": "u-42",
+            "access_token": "tok-abc",
+            "refresh_token": "rt-1",
+            "domain": "www.codebuddy.cn",
+            "expiresAt": 1800244992988_i64,
+            "refreshedAt": 1790000000000_i64,
+            "refreshExpiresAt": 1800417791988_i64,
+            "auth_raw": {
+                "expiresIn": 2419200_i64,
+                "refreshExpiresIn": 2591999_i64,
+                "sessionState": "sess-state-1",
+                "scope": "acr offline_access profile",
+                "tokenType": "Bearer",
+                "domain": "www.codebuddy.cn",
+            }
+        });
+        let v: Value = serde_json::from_str(&build_session_json(&acc)).unwrap();
+        assert_eq!(v["auth"]["refreshExpiresAt"], json!(1800417791988_i64));
+        assert_eq!(v["auth"]["refreshExpiresIn"], json!(2591999_i64));
+        assert_eq!(v["auth"]["expiresIn"], json!(2419200_i64));
+        assert_ne!(v["auth"]["refreshExpiresAt"], json!(0));
+        assert_eq!(v["auth"]["lastRefreshTime"], json!(1790000000000_i64));
+        assert_eq!(v["auth"]["sessionState"], json!("sess-state-1"));
+        assert_eq!(v["auth"]["scope"], json!("acr offline_access profile"));
+
+        // 缺 refreshedAt 退回当前时间；缺 sessionState / scope 时不写键（不伪造空串/null）
+        let mut acc = acc;
+        acc.as_object_mut().unwrap().remove("refreshedAt");
+        acc["auth_raw"] = json!({"expiresIn": 2419200_i64, "refreshExpiresIn": 2591999_i64});
+        let before = crate::modules::config::now_ms();
+        let v: Value = serde_json::from_str(&build_session_json(&acc)).unwrap();
+        let last = v["auth"]["lastRefreshTime"].as_i64().unwrap_or(0);
+        assert!(
+            last >= before && last <= crate::modules::config::now_ms(),
+            "缺省 lastRefreshTime 应取当前时间，实际 {last}"
+        );
+        assert!(v["auth"].get("sessionState").is_none());
+        assert!(v["auth"].get("scope").is_none());
+    }
+
+    #[test]
     fn parse_token_from_uid_plus_form() {
         let (uid, token) = parse_token_from_secret("uid-1+ACCESS").unwrap();
         assert_eq!(uid.as_deref(), Some("uid-1"));
@@ -44,20 +87,49 @@
 
     #[test]
     fn ide_image_name_is_codebuddy_not_cn() {
-        assert!(is_codebuddy_ide_image_name("CodeBuddy.exe"));
-        assert!(is_codebuddy_ide_image_name("CodeBuddy"));
-        assert!(!is_codebuddy_ide_image_name("CodeBuddy CN.exe"));
-        assert!(!is_codebuddy_ide_image_name("WorkBuddy.exe"));
-        assert!(!is_codebuddy_ide_image_name("workbuddy-shift.exe"));
-        assert!(is_codebuddy_ide_windows_exe(
-            r"C:\Users\Zhou\AppData\Local\Programs\CodeBuddy\CodeBuddy.exe"
-        ));
-        assert!(!is_codebuddy_ide_windows_exe(
-            r"C:\Users\Zhou\AppData\Local\Programs\CodeBuddy CN\CodeBuddy.exe"
-        ));
-        assert!(!is_codebuddy_ide_windows_exe(
-            r"C:\Users\Zhou\AppData\Local\Programs\CodeBuddy CN\CodeBuddy CN.exe"
-        ));
+        for yes in [
+            "CodeBuddy.exe",
+            "CodeBuddy",
+            "WorkBuddy Code.exe",
+            "WorkBuddy Code",
+            "workbuddy code.EXE",
+        ] {
+            assert!(is_codebuddy_ide_image_name(yes), "{yes}");
+        }
+        for no in [
+            "CodeBuddy CN.exe",
+            "WorkBuddy Code CN.exe",
+            "WorkBuddy Code CN",
+            "WorkBuddy.exe",
+            "WorkBuddyAI.exe",
+            "workbuddy-shift.exe",
+            "crashpad_handler.exe",
+        ] {
+            assert!(!is_codebuddy_ide_image_name(no), "{no}");
+        }
+        for yes in [
+            r"C:\Users\A\AppData\Local\Programs\WorkBuddy Code\WorkBuddy Code.exe",
+            r"C:\Users\Zhou\AppData\Local\Programs\CodeBuddy\CodeBuddy.exe",
+            "WorkBuddy Code.exe",
+            "CodeBuddy.exe",
+        ] {
+            assert!(is_codebuddy_ide_windows_exe(yes), "{yes}");
+        }
+        for no in [
+            r"C:\Users\A\AppData\Local\Programs\WorkBuddy Code CN\WorkBuddy Code.exe",
+            r"C:\Users\Zhou\AppData\Local\Programs\CodeBuddy CN\CodeBuddy.exe",
+            r"C:\Users\Zhou\AppData\Local\Programs\CodeBuddy CN\CodeBuddy CN.exe",
+            r"C:\Users\A\AppData\Local\Programs\WorkBuddy Code CN\WorkBuddy Code CN.exe",
+            r"C:\x\workbuddy code cn\CodeBuddy.exe",
+            "WorkBuddy Code CN.exe",
+            r"D:\WorkBuddy\WorkBuddy.exe",
+            r"C:\Tools\WorkBuddy AI\WorkBuddyAI.exe",
+            "workbuddy-shift-desktop.exe",
+        ] {
+            assert!(!is_codebuddy_ide_windows_exe(no), "{no}");
+        }
+        assert!(path_contains_codebuddy_cn_dir(r"D:\a\WorkBuddy Code CN\b.exe"));
+        assert!(path_contains_codebuddy_cn_dir(r"D:\a\CodeBuddy CN\b.exe"));
     }
 
     #[test]
@@ -70,13 +142,29 @@
 1005|workbuddy-shift|
 1006|CodeBuddy|C:\\Users\\Zhou\\AppData\\Local\\Programs\\CodeBuddy\\CodeBuddy.exe
 1007|CodeBuddy|C:\\Users\\Zhou\\AppData\\Local\\Programs\\CodeBuddy CN\\CodeBuddy.exe
+1008|WorkBuddy Code|C:\\Users\\A\\AppData\\Local\\Programs\\WorkBuddy Code\\WorkBuddy Code.exe
+1009|WorkBuddy Code|C:\\Users\\A\\AppData\\Local\\Programs\\WorkBuddy Code CN\\WorkBuddy Code.exe
+1010|WorkBuddy Code CN|C:\\Users\\A\\AppData\\Local\\Programs\\WorkBuddy Code CN\\WorkBuddy Code CN.exe
+1011|workbuddy-shift-desktop|C:\\Users\\A\\WorkBuddy Code\\workbuddy-shift-desktop.exe
+1012|WorkBuddy Code|C:\\Apps\\crashpad_handler.exe
 ";
         let kept: Vec<u32> = process::parse_windows_process_rows(stdout)
             .into_iter()
             .filter(keep_windows_ide_row)
             .map(|row| row.pid)
             .collect();
-        assert_eq!(kept, vec![1003, 1006]);
+        assert_eq!(kept, vec![1003, 1006, 1008]);
+
+        // tasklist 兜底只有裸映像名、无 exe_path：新旧国际名可保留，国内名不保留。
+        let bare = |name: &str| process::WindowsProcessRow {
+            pid: 1,
+            name: name.to_string(),
+            exe_path: None,
+        };
+        assert!(keep_windows_ide_row(&bare("WorkBuddy Code.exe")));
+        assert!(keep_windows_ide_row(&bare("CodeBuddy.exe")));
+        assert!(!keep_windows_ide_row(&bare("WorkBuddy Code CN.exe")));
+        assert!(!keep_windows_ide_row(&bare("CodeBuddy CN.exe")));
     }
 
     #[test]
@@ -88,20 +176,94 @@
             Some("Zhou"),
             &['C'],
         );
-        let s: Vec<String> = cands
+        let base = PathBuf::from(r"C:\Users\Zhou\AppData\Local")
+            .join("Programs");
+        // 显式配对存在，且新形态排在旧形态之前。
+        assert_eq!(
+            cands[0],
+            base.join("WorkBuddy Code").join("WorkBuddy Code.exe")
+        );
+        assert_eq!(cands[1], base.join("CodeBuddy").join("CodeBuddy.exe"));
+        for (folder, exe) in [
+            ("WorkBuddy Code", "WorkBuddy Code.exe"),
+            ("CodeBuddy", "CodeBuddy.exe"),
+        ] {
+            assert!(cands.contains(&PathBuf::from(r"C:\Program Files").join(folder).join(exe)));
+        }
+        // 禁止笛卡尔积错配：新目录配旧 exe、旧目录配新 exe 均不出现。
+        assert!(!cands.contains(&base.join("CodeBuddy").join("WorkBuddy Code.exe")));
+        assert!(!cands.contains(&base.join("WorkBuddy Code").join("CodeBuddy.exe")));
+        assert!(!cands.iter().any(|p| path_contains_codebuddy_cn_dir(&p.to_string_lossy())));
+        // 去重：同一批候选重复扫盘符不会重复入列。
+        let uniq: std::collections::HashSet<_> = cands.iter().collect();
+        assert_eq!(uniq.len(), cands.len());
+    }
+
+    #[test]
+    fn linux_ide_app_path_candidates_cover_old_and_renamed_exe() {
+        for old in [
+            "/usr/bin/codebuddy",
+            "/usr/local/bin/codebuddy",
+            "/opt/codebuddy/codebuddy",
+        ] {
+            assert!(LINUX_IDE_EXE_CANDIDATES.contains(&old), "缺少旧候选 {old}");
+        }
+        for new in [
+            "/usr/bin/workbuddy-code",
+            "/usr/local/bin/workbuddy-code",
+            "/opt/workbuddy-code/workbuddy-code",
+        ] {
+            assert!(LINUX_IDE_EXE_CANDIDATES.contains(&new), "缺少新候选 {new}");
+        }
+        assert_eq!(LINUX_IDE_EXE_CANDIDATES.len(), 6);
+        for candidate in LINUX_IDE_EXE_CANDIDATES {
+            assert!(
+                linux_exe_is_codebuddy_ide(Path::new(candidate)),
+                "{candidate} 未被国际版谓词接受"
+            );
+        }
+    }
+
+    #[test]
+    fn windows_ide_drive_fallback_uses_drive_root_not_drive_relative() {
+        let cands = windows_ide_fallback_exe_candidates(None, None, None, Some("Zhou"), &['c']);
+        let text: Vec<String> = cands
             .iter()
-            .map(|p| p.to_string_lossy().into_owned())
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
             .collect();
-        assert!(s
-            .iter()
-            .any(|p| p.contains("Programs") && p.contains("CodeBuddy.exe")));
-        assert!(s
-            .iter()
-            .any(|p| p.contains("CodeBuddy") && p.contains("CodeBuddy.exe")));
-        assert!(s
-            .iter()
-            .any(|p| p.contains("Program Files") && p.contains("CodeBuddy.exe")));
-        assert!(!s.iter().any(|p| path_contains_codebuddy_cn_dir(p)));
+        for expected in [
+            "C:/Users/Zhou/AppData/Local/Programs/WorkBuddy Code/WorkBuddy Code.exe",
+            "C:/Users/Zhou/AppData/Local/Programs/CodeBuddy/CodeBuddy.exe",
+            "C:/Program Files/WorkBuddy Code/WorkBuddy Code.exe",
+            "C:/Program Files/CodeBuddy/CodeBuddy.exe",
+        ] {
+            assert!(text.iter().any(|p| p == expected), "缺少 {expected}: {text:?}");
+        }
+        for path in &text {
+            assert!(path.starts_with("C:/"), "盘符根丢失: {path}");
+            assert!(
+                !path.starts_with("C:Users") && !path.starts_with("C:Program Files"),
+                "不得生成盘符相对路径: {path}"
+            );
+        }
+        assert!(cands.iter().all(|p| is_codebuddy_ide_windows_exe(&p.to_string_lossy())));
+    }
+
+    #[test]
+    fn windows_image_stem_is_panic_free_on_multibyte_names() {
+        assert_eq!(windows_image_stem("中文.exe"), "中文");
+        assert_eq!(windows_image_stem("微信.EXE"), "微信");
+        assert_eq!(windows_image_stem(r"C:\中文目录\微信.exe"), "微信");
+        assert_eq!(windows_image_stem("ab中c"), "ab中c");
+        assert_eq!(windows_image_stem("中中中中"), "中中中中");
+        assert_eq!(windows_image_stem("中中中.exe"), "中中中");
+        assert_eq!(windows_image_stem("😀.exe"), "😀");
+        assert_eq!(windows_image_stem("😀"), "😀");
+        assert_eq!(windows_image_stem(""), "");
+        assert!(!is_codebuddy_ide_image_name("中文.exe"));
+        assert!(!is_codebuddy_ide_windows_exe(r"C:\中文目录\微信.exe"));
+        assert!(!is_codebuddy_ide_image_name("中中中中"));
+        assert!(is_codebuddy_ide_image_name(r"C:\中文目录\WorkBuddy Code.exe"));
     }
 
     #[test]
@@ -123,35 +285,106 @@
         )));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn macos_ide_pattern_fallback_does_not_match_international_codebuddy() {
+    fn linux_matchers_accept_workbuddy_code_but_not_cn_or_plain_workbuddy() {
+        // 5.1 更名后的国际版主进程：WorkBuddy Code（路径含空格或连字符均可）。
+        assert!(linux_cmdline_is_codebuddy_ide(
+            "/opt/WorkBuddy Code/workbuddy-code --foo=1"
+        ));
+        assert!(linux_cmdline_is_codebuddy_ide(
+            "/usr/bin/workbuddy-code --no-sandbox"
+        ));
+        assert!(linux_exe_is_codebuddy_ide(Path::new(
+            "/opt/WorkBuddy Code/WorkBuddy Code"
+        )));
+        assert!(linux_exe_is_codebuddy_ide(Path::new(
+            "/opt/WorkBuddy Code/WorkBuddy Code.exe"
+        )));
+        assert!(linux_exe_is_codebuddy_ide(Path::new(
+            "/usr/bin/workbuddy-code"
+        )));
+        // 国内版（WorkBuddy Code CN / CodeBuddy CN）只归 CN，不是国际版。
+        for line in [
+            "/opt/WorkBuddy Code CN/workbuddy-code-cn",
+            "/opt/workbuddy-code-cn/workbuddy-code-cn --foo",
+            "/usr/bin/workbuddycodecn",
+        ] {
+            assert!(!linux_cmdline_is_codebuddy_ide(line), "{line}");
+        }
+        for name in [
+            "/opt/WorkBuddy Code CN/WorkBuddy Code CN",
+            "/opt/WorkBuddy Code CN/WorkBuddy Code CN.exe",
+            "/usr/bin/workbuddy-code-cn",
+            "/usr/bin/workbuddycodecn",
+        ] {
+            assert!(!linux_exe_is_codebuddy_ide(Path::new(name)), "{name}");
+        }
+        // Shift 自身与其它 WorkBuddy 桌面进程（不含 code）都不能认成 IDE。
+        for line in [
+            "/opt/workbuddy-shift/workbuddy-shift-desktop",
+            "/opt/WorkBuddy/workbuddy --enable-logging",
+            "/usr/bin/workbuddy",
+            "/opt/WorkBuddy/WorkBuddy.exe",
+        ] {
+            assert!(!linux_cmdline_is_codebuddy_ide(line), "{line}");
+        }
+        for name in [
+            "/opt/WorkBuddy/workbuddy",
+            "/opt/WorkBuddy/WorkBuddy.exe",
+            "/usr/bin/workbuddy-shift",
+        ] {
+            assert!(!linux_exe_is_codebuddy_ide(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn macos_ide_candidates_patterns_and_remap_cover_renamed_bundle() {
         assert_eq!(
             macos_ide_main_patterns(None),
-            vec!["CodeBuddy.app/Contents/MacOS".to_string()]
+            vec![
+                "WorkBuddy Code.app/Contents/MacOS".to_string(),
+                "CodeBuddy.app/Contents/MacOS".to_string()
+            ]
         );
         assert_eq!(
             macos_ide_bundle_patterns(None),
-            vec!["CodeBuddy.app".to_string()]
+            vec!["WorkBuddy Code.app".to_string(), "CodeBuddy.app".to_string()]
         );
         assert_eq!(
             macos_ide_main_patterns(Some(Path::new("/Applications/CodeBuddy.app"))),
             vec!["/Applications/CodeBuddy.app/Contents/MacOS".to_string()]
         );
-        let cands = macos_ide_app_candidates(Path::new("/Users/tester"));
-        let s: Vec<String> = cands
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
+        let home = Path::new("/Users/tester");
+        let cands = macos_ide_app_candidates(home);
         assert_eq!(
-            s,
+            cands,
             vec![
-                "/Applications/CodeBuddy.app".to_string(),
-                "/Users/tester/Applications/CodeBuddy.app".to_string(),
+                PathBuf::from("/Applications").join("WorkBuddy Code.app"),
+                home.join("Applications").join("WorkBuddy Code.app"),
+                PathBuf::from("/Applications").join("CodeBuddy.app"),
+                home.join("Applications").join("CodeBuddy.app"),
             ]
         );
-        assert!(s.iter().all(|p| p.ends_with("CodeBuddy.app")));
-        assert!(!s.iter().any(|p| p.contains("CodeBuddy CN")));
+        assert!(cands
+            .iter()
+            .all(|p| !p.to_string_lossy().contains("CodeBuddy CN")));
+
+        assert_eq!(
+            remap_renamed_macos_app(Path::new("/Applications/CodeBuddy.app")),
+            Some(Path::new("/Applications").join("WorkBuddy Code.app"))
+        );
+        assert_eq!(
+            remap_renamed_macos_app(Path::new("/Users/u/Applications/CodeBuddy.app")),
+            Some(Path::new("/Users/u/Applications").join("WorkBuddy Code.app"))
+        );
+        let new_hit = remap_renamed_macos_app(Path::new("/Applications/WorkBuddy Code.app"))
+            .expect("mapped");
+        assert_ne!(new_hit, PathBuf::from("/Applications/WorkBuddy Code.app"));
+        assert_eq!(
+            remap_renamed_macos_app(Path::new("/Applications/CodeBuddy CN.app")),
+            None
+        );
+        assert_eq!(remap_renamed_macos_app(Path::new("/tmp/CodeBuddy")), None);
     }
 
     #[cfg(target_os = "macos")]
@@ -163,16 +396,18 @@
              6001 /Applications/CodeBuddy.app/Contents/MacOS/CodeBuddy --foo\n\
              6002 /Applications/CodeBuddy CN.app/Contents/MacOS/CodeBuddy CN\n\
              6003 /bin/zsh -c 'echo CodeBuddy.app mention via workbuddy-shift'\n\
-             6004 /Applications/CodeBuddy.app/Contents/Resources/helper\n"
+             6004 /Applications/CodeBuddy.app/Contents/Resources/helper\n\
+             6005 /Applications/WorkBuddy Code.app/Contents/MacOS/WorkBuddy Code\n\
+             6006 /Applications/WorkBuddy Code CN.app/Contents/MacOS/WorkBuddy Code CN\n"
         );
         let main_kept = process::filter_ps_rows(&stdout, &macos_ide_main_patterns(None), self_pid);
         let main_pids: Vec<u32> = main_kept.iter().map(|(pid, _)| *pid).collect();
-        assert_eq!(main_pids, vec![6001]);
+        assert_eq!(main_pids, vec![6001, 6005]);
 
         let bundle_kept =
             process::filter_ps_rows(&stdout, &macos_ide_bundle_patterns(None), self_pid);
         let bundle_pids: Vec<u32> = bundle_kept.iter().map(|(pid, _)| *pid).collect();
-        assert_eq!(bundle_pids, vec![6001, 6004]);
+        assert_eq!(bundle_pids, vec![6001, 6004, 6005]);
     }
 
     /// secret 命中：`accessToken` 为 `uid+token` 形态时取前缀作为 uid。

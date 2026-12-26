@@ -74,6 +74,7 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
   const switchStartedRef = useRef(false);
   /** 配置读取失败时按默认档（退出重登）处理。 */
   const [logoutOnSwitch, setLogoutOnSwitch] = useState(true);
+  const [loginPreparing, setLoginPreparing] = useState(false);
   const [error, setError] = useState("");
   const [currentUid, setCurrentUid] = useState<string | null>(null);
   /**
@@ -179,6 +180,8 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
     setArchiveClaimed(isDefaultArchiveSyncEnabled());
     setLogoutOnSwitch(true);
     setPreparing(api.isDesktop());
+    // 配置读取前不预设「正在关闭官方客户端」，避免 `off` 档短暂误提示。
+    setProgress(api.isDesktop() ? "正在准备切换…" : "");
     setLoadingSessions(true);
     void (async () => {
       try {
@@ -281,6 +284,38 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
     closedForSwitchRef.current = false;
     onOpenChange(false);
     onDone?.();
+  }
+
+  async function openWorkbuddyForLogin() {
+    if (!account || busy || loginPreparing) return;
+    if (
+      !window.confirm(
+        "将退出 WorkBuddy 当前登录并重新打开登录页（可安全快照时会先走既有登录态快照；不吊销服务端会话）。已登录的 CodeBuddy IDE 不受影响。继续？",
+      )
+    ) {
+      return;
+    }
+    setLoginPreparing(true);
+    setError("");
+    try {
+      const res = await api.prepareWorkbuddyLogin(account.id);
+      toast.info(
+        res.alreadyLoggedIn
+          ? `WorkBuddy 已登录「${displayName(account)}」，已切换到前台。`
+          : `已打开 WorkBuddy 登录页，请用「${displayName(account)}」扫码登录一次；${
+              res.previousAccount
+                ? res.previousSnapshotSaved
+                  ? `原登录账号「${res.previousAccount}」的登录态快照已保存（切回校验通过时可恢复）。`
+                  : `原登录账号「${res.previousAccount}」未保存登录态快照（明文令牌不落盘），需要时请重新登录。`
+                : "不会影响 CodeBuddy IDE 的登录状态。"
+            }`,
+      );
+      onOpenChange(false);
+    } catch (caught) {
+      setError(api.asError(caught));
+    } finally {
+      setLoginPreparing(false);
+    }
   }
 
   async function doSwitch() {
@@ -430,7 +465,7 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
         {(busy || preparing) && (
           <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 rounded-lg bg-background/85 backdrop-blur-sm">
             <Loader2 className="size-8 animate-spin text-primary" />
-            <p className="text-sm font-medium">{preparing ? "正在关闭官方客户端…" : progress || "正在切换账号…"}</p>
+            <p className="text-sm font-medium">{progress || (preparing ? "正在准备切换…" : "正在切换账号…")}</p>
             <p className="max-w-xs text-center text-xs text-muted-foreground">
               正在处理中，请勿关闭窗口
             </p>
@@ -593,6 +628,15 @@ export function SwitchAccountDialog({ open, onOpenChange, account, onDone }: Pro
             )}
           </div>
           <div className="flex shrink-0 gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy || preparing || loginPreparing || !account}
+              onClick={() => void openWorkbuddyForLogin()}
+              title="切号被拦在「WorkBuddy 中尚未登录该账号」时使用：本地退出当前登录并打开登录页扫码一次（不吊销服务端会话；不是免登切号）"
+            >
+              {loginPreparing ? "准备登录页…" : "在 WorkBuddy 中登录该账号…"}
+            </Button>
             <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={busy || preparing}>
               取消
             </Button>
