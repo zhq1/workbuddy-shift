@@ -74,4 +74,6 @@ mod tests {
     include!("tests/sync.rs");
     include!("tests/overwrite.rs");
     include!("tests/restore.rs");
+    include!("tests/plugin_db.rs");
+    include!("tests/plugin_db_ghost.rs");
 }
