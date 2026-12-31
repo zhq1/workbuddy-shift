@@ -48,11 +48,13 @@ mod execute;
 mod ide_legacy_auth;
 mod ide_login;
 mod plan;
+mod vscode_ext_login;
 
 pub use client_login::prepare_workbuddy_login;
 pub use execute::{switch_account, switch_account_with_tasks};
 pub use ide_login::prepare_codebuddy_ide_login;
 pub use plan::{recovery_blocking_detail, recovery_blocks_startup, recovery_report_json};
+pub use vscode_ext_login::prepare_vscode_ext_login;
 
 /// 本地定制：切换弹窗打开前先退出老客户端进程，让用户在稳定的会话文件上
 /// 勾选同步内容；仅在退出重登档（`logout_on_switch=true`）由前端调用。
