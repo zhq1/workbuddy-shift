@@ -65,7 +65,27 @@ pub fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
 }
 
 /// 原子写二进制文件（xlsx 等）：与文本版共用临时文件 + rename 策略。
+///
+/// **内容未变跳过真实写入**（磁盘寿命优化）：入口处先读目标文件逐字节比对，完全一致
+/// 就直接返回 `Ok(())`，不再产生 tmp 文件、rename 与 mtime 更新。安全性依据：
+/// - 本工具的所有读取方都按**内容**消费（账号库新鲜度校验明确不依赖 mtime，见
+///   `auth_file::sync` 文件头），跳过写入对它们字节级等价；
+/// - 唯一消费 mtime 的两处都不受影响：`rate_limit_events` 的 mtime 判据针对**第三方**
+///   CLI `state.json`（本工具从不写它）；`session_groups::disk_cache` 指纹里的成员正文
+///   mtime **保留不变反而受益**——重复写相同内容不再刷新 mtime，缓存不会因此被误判失效；
+/// - 事件日志（error_log / credential_events / refresh_audit）每行都带时间戳，内容必然
+///   变化，不会落入「跳过」分支，环形重写口径（按行数）不受影响；
+/// - 并发写相同内容：各方各自走完整原子写或各自跳过，终态字节一致，与原实现等价。
+///
+/// 已知行为差异（可接受）：目标文件**只读**且内容一致时，旧实现写 tmp 失败报错，
+/// 新实现按「目标已是所需状态」返回 `Ok`；内容不一致时仍走完整写入并照常报错。
 pub fn atomic_write_bytes(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    // 读失败（不存在 / 权限 / 是目录）一律走完整写入路径，与旧行为一致。
+    if let Ok(existing) = std::fs::read(path) {
+        if existing.as_slice() == content {
+            return Ok(());
+        }
+    }
     let file_name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -277,4 +297,97 @@ pub(crate) fn count_items(report: &Value, key: &str) -> usize {
         .and_then(Value::as_array)
         .map(Vec::len)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 测试用临时目录：进程内唯一 tag，测试结束自动清理（不碰用户数据目录）。
+    struct TempDir {
+        path: std::path::PathBuf,
+    }
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "wb-shift-store-{tag}-{}-{}",
+                std::process::id(),
+                now_nanos()
+            ));
+            std::fs::create_dir_all(&path).expect("创建临时目录");
+            Self { path }
+        }
+
+        fn join(&self, name: &str) -> std::path::PathBuf {
+            self.path.join(name)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn now_nanos() -> u128 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    }
+
+    /// 内容与现有文件完全一致 → 跳过真实写入：不产生 tmp 残留、mtime 保持不变。
+    #[test]
+    fn atomic_write_skips_when_content_unchanged() {
+        let dir = TempDir::new("skip");
+        let file = dir.join("cfg.json");
+        atomic_write(&file, "{\"a\":1}").expect("首次写入");
+        let before = std::fs::metadata(&file)
+            .expect("meta")
+            .modified()
+            .expect("mtime");
+        // 等 2ms 再写相同内容：若真的写盘，mtime 至少前进（文件系统时间戳精度 > 1ms）。
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        atomic_write(&file, "{\"a\":1}").expect("二次写入相同内容");
+        let after = std::fs::metadata(&file)
+            .expect("meta")
+            .modified()
+            .expect("mtime");
+        assert_eq!(before, after, "内容未变时 mtime 不应被刷新（跳过真实写入）");
+        // 无 tmp 残留
+        let leftovers: Vec<_> = std::fs::read_dir(&dir.path)
+            .expect("readdir")
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "不应残留临时文件");
+    }
+
+    /// 内容变化 → 正常写入；目标不存在 → 正常写入；空串 vs 空文件也按未变跳过。
+    #[test]
+    fn atomic_write_normal_paths_intact() {
+        let dir = TempDir::new("normal");
+        let file = dir.join("cfg.json");
+        // 目标不存在：走完整写入
+        atomic_write(&file, "v1").expect("首写");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "v1");
+        // 内容变化：覆盖
+        atomic_write(&file, "v2").expect("改写");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "v2");
+        // 相同内容：跳过（不报错）
+        atomic_write(&file, "v2").expect("相同内容写");
+        assert_eq!(std::fs::read_to_string(&file).expect("read"), "v2");
+        // 空文件 + 空内容：未变跳过（不报错）
+        let empty = dir.join("empty.bin");
+        atomic_write_bytes(&empty, b"").expect("写空内容");
+        atomic_write_bytes(&empty, b"").expect("再次写空内容");
+        assert_eq!(std::fs::read(&empty).expect("read"), b"");
+        // 二进制内容一致跳过、不一致覆盖
+        let bin = dir.join("data.bin");
+        atomic_write_bytes(&bin, &[0u8, 1, 2, 255]).expect("写二进制");
+        atomic_write_bytes(&bin, &[0u8, 1, 2, 255]).expect("相同二进制");
+        atomic_write_bytes(&bin, &[0u8, 1, 2, 254]).expect("不同二进制");
+        assert_eq!(std::fs::read(&bin).expect("read"), vec![0u8, 1, 2, 254]);
+    }
 }
