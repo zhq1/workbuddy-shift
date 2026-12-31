@@ -118,6 +118,11 @@ export interface ClientLaunchConfig {
   logout_on_switch: boolean;
   /** 退出重登方式：默认 reclaim_clear（取回老凭据并吊销新凭据），kill_clear 吊销老凭据，click_logout 点击官方退出按钮。 */
   relogin_mode: ReloginMode;
+  /**
+   * 凭据被吊销也能切换账户并同步数据，默认 true。
+   * 可选：旧后端不返回该字段时按 true 处理（与后端默认一致）。
+   */
+  allow_revoked_switch?: boolean;
 }
 
 export interface TravelConfig {

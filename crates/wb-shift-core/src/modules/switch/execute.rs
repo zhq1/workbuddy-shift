@@ -59,6 +59,44 @@ pub(crate) fn resolve_relogin_plan(
     }
 }
 
+/// 目标账户凭据在切换收尾时怎么处理。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TargetCredentialAction {
+    /// 清退官方认证文件里的目标凭据并写 `.logged-out`（不把任何凭据交给客户端）。
+    Clear,
+    /// 按登录态快照原样恢复（上游切回路径）。
+    RestoreSnapshot,
+    /// 把账号库里的凭据写回官方认证文件。
+    WriteBack,
+}
+
+/// 纯函数：目标账号凭据处置策略（本地定制「凭据被吊销也能切换账户并同步数据」）。
+///
+/// - `revoked_target_switch`（开关开 + 目标已吊销）：**只清退**，绝不写回 / 绝不用快照
+///   恢复——被吊销的凭据写进客户端只会让它拿失效 RT 去刷；
+/// - 退出重登档（`KillAndClear` / `ReclaimAndClear`）：与既有行为一致，清退；
+/// - `off` 档 / `click_logout`：`logout_on_switch=false` 且有可用快照时走快照恢复，
+///   否则写回。
+pub(crate) fn resolve_target_credential_action(
+    plan: ReloginPlan,
+    revoked_target_switch: bool,
+    logout_on_switch: bool,
+    handoff_ready: bool,
+) -> TargetCredentialAction {
+    if revoked_target_switch
+        || matches!(
+            plan,
+            ReloginPlan::KillAndClear | ReloginPlan::ReclaimAndClear
+        )
+    {
+        return TargetCredentialAction::Clear;
+    }
+    if !logout_on_switch && handoff_ready {
+        return TargetCredentialAction::RestoreSnapshot;
+    }
+    TargetCredentialAction::WriteBack
+}
+
 /// ISS-06 运行标记作用域守卫：离开作用域（正常返回 / 阻断错误返回 / 展开 unwind）时删除标记。
 ///
 /// 与会话侧的守卫同口径：绑定在栈上，不依赖 future 存活；标记写入 / 清理失败都只记日志，
@@ -265,10 +303,17 @@ pub fn switch_account_with_tasks(
     if !target_is_current_live && !handoff_ready {
         let _ = credential_owner::claim_back_for_switch(&acc);
     }
-    credential_owner::switch_precondition_with_handoff(
+    // 本地定制「凭据被吊销也能切换账户并同步数据」（默认开）：目标账号 owner=revoked
+    // 且不是当前 live 时放行切号与数据同步。只放行这一条阻断；刷新闸门（gate_rt_request）
+    // 对 revoked 恒 Block 不受影响；下面凭据处置一律走清退、不写回。
+    let revoked_target_switch = crate::modules::config::allow_revoked_switch_enabled()
+        && !target_is_current_live
+        && credential_owner::is_revoked(&acc);
+    credential_owner::switch_precondition_allowing_revoked(
         &acc,
         target_is_current_live,
         handoff_ready,
+        revoked_target_switch,
     )?;
     let backup = auth_file::backup_auth_file(variant);
 
@@ -582,12 +627,18 @@ pub fn switch_account_with_tasks(
     // 退出重登分支把 target 记为 official_client + needs_client_login（凭据只读不写），
     // 避免替入凭据被误当成有效登录态。
     let ownership_recorded = if relogin_on_switch {
-        match credential_owner::note_client_login_pending(&acc) {
-            Ok(()) => true,
-            Err(error) => {
-                return Err(format!(
-                    "无法记录待客户端登录状态（已暂停切换，官方认证文件未改动）：{error}"
-                ));
+        if revoked_target_switch {
+            // 吊销粘性：目标账号的所有权记录保持 revoked（只有 OAuth 重登能清除），
+            // 不写成 official_client / needs_client_login。
+            true
+        } else {
+            match credential_owner::note_client_login_pending(&acc) {
+                Ok(()) => true,
+                Err(error) => {
+                    return Err(format!(
+                        "无法记录待客户端登录状态（已暂停切换，官方认证文件未改动）：{error}"
+                    ));
+                }
             }
         }
     } else {
@@ -622,9 +673,17 @@ pub fn switch_account_with_tasks(
         // 新账户凭据并写 `.logged-out`，**绝不把新账户凭据写进官方客户端**。账号库副本保留，
         // 所有权记为 `official_client / needs_client_login`：WorkBuddy 拿不到这份凭据，Shift
         // 也不发 RT、不写凭据，但仍可读取账号库凭据查询积分。客户端随后打开，等用户亲自登录。
+        //
+        // 本地定制「凭据被吊销也能切换账户并同步数据」：目标账号已吊销时同样只清退——
+        // 被吊销的旧凭据绝不写回客户端，也不走登录态快照恢复。
         if matches!(
-            plan,
-            ReloginPlan::KillAndClear | ReloginPlan::ReclaimAndClear
+            resolve_target_credential_action(
+                plan,
+                revoked_target_switch,
+                logout_on_switch,
+                handoff_ready
+            ),
+            TargetCredentialAction::Clear
         ) {
             progress("正在清退新账户凭据…");
             auth_file::clear_credentials_for_variant(variant)?;
@@ -678,7 +737,16 @@ pub fn switch_account_with_tasks(
                 progress("正在打开官方客户端，请手动登录…");
                 crate::modules::process::launch_workbuddy_for_relogin(variant, Some(&progress))?;
                 // 打开后重写基线：只有用户亲自登录带来的凭据刷新才算「登录成功」。
-                let _ = credential_owner::note_client_login_pending(&acc);
+                // 目标已吊销时保持 revoked 粘性，不改成 official_client / needs_client_login。
+                if !revoked_target_switch {
+                    let _ = credential_owner::note_client_login_pending(&acc);
+                }
+            }
+            // 目标凭据已吊销（开关放行）：凭据只清退不写回，没有可点退出的已登录会话，
+            // 直接打开客户端停在登录页等用户重新登录。
+            ReloginPlan::ClickLogout if revoked_target_switch => {
+                progress("正在打开官方客户端，请手动重新登录…");
+                crate::modules::process::launch_workbuddy_for_relogin(variant, Some(&progress))?;
             }
             // 可选档：替入凭据 → 打开客户端 → 等稳定后调用官方「退出登录」按钮退出该账户。
             // 失败不谎报，记录原因供界面提示。
@@ -707,7 +775,7 @@ pub fn switch_account_with_tasks(
             }
         }
     }
-    progress(if relogin_on_switch {
+    progress(if relogin_on_switch || revoked_target_switch {
         "已退出原账户，请在官方客户端重新登录"
     } else {
         "切换完成"
@@ -717,6 +785,9 @@ pub fn switch_account_with_tasks(
     // 失败只影响卡片徽标与排序，不得回滚切换、不得让切换报错（见 `touch_last_used` 注释）。
     let _ = account::touch_last_used(account_id, "workbuddy");
 
+    // 目标账号凭据已吊销被放行切换（本地定制开关）：结果按「需要重新登录」呈现，
+    // 凭据已被清退、绝不写回；`revokedTargetSwitch` 供前端给出专属提示。
+    let needs_relogin_result = relogin_on_switch || revoked_target_switch;
     let mut result = json!({
         "ok": true,
         "account": account::account_display_name(&acc),
@@ -724,18 +795,22 @@ pub fn switch_account_with_tasks(
         "backup": backup.map(|p| p.to_string_lossy().to_string()),
         // 切换 = 把该 family 的续期所有权交给官方客户端；Shift 之后对它发 RT 必须是 0。
         // 需要 Shift 重新接管时，按 OPERATING-GUIDE 的“安全交接 / 重新授权”步骤操作。
-        "renewalOwner": if relogin_on_switch { "needs_relogin" } else { "official_client" },
+        "renewalOwner": if needs_relogin_result { "needs_relogin" } else { "official_client" },
         "renewalOwnerRecorded": ownership_recorded,
         // 本次切回是否用了「客户端登录态快照」：true = 没有 OAuth、也没有写库里的明文副本。
         "renewalRestoredFromSnapshot": restored_from_snapshot,
     });
-    if relogin_on_switch {
+    if needs_relogin_result {
         result["needsRelogin"] = json!(true);
         result["reloginAccount"] = json!(account::account_display_name(&acc));
-        result["reloginMode"] = json!(relogin_mode.as_str());
-        result["clientLogoutClicked"] = json!(client_logout_clicked);
-        if let Some(error) = client_logout_error {
-            result["clientLogoutError"] = json!(error);
+        if revoked_target_switch {
+            result["revokedTargetSwitch"] = json!(true);
+        } else {
+            result["reloginMode"] = json!(relogin_mode.as_str());
+            result["clientLogoutClicked"] = json!(client_logout_clicked);
+            if let Some(error) = client_logout_error {
+                result["clientLogoutError"] = json!(error);
+            }
         }
     }
     if let Some(c) = copy_report {

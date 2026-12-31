@@ -831,3 +831,69 @@ async fn client_reclaimed_returns_ownership_to_shift() {
         "取回后的老账户应可由 Shift 正常续期"
     );
 }
+
+/// 本地定制「凭据被吊销也能切换账户并同步数据」：前置闸只放行 revoked 一条；
+/// 其余阻断不变；刷新闸门保持阻断；吊销粘性不被 needs_client_login 洗掉。
+#[tokio::test]
+async fn allow_revoked_switch_opens_only_revoked_and_keeps_gate_and_stickiness() {
+    let _env = lock_env().await;
+    let sandbox = Sandbox::new("allow-revoked");
+    let revoked = shift_account("acc-allow-revoked", "rt-r");
+    sandbox.account(&revoked);
+    seed(&revoked, OwnerState::Revoked, 1, &fingerprint(&revoked));
+
+    // 开关开：revoked 目标放行（即使不是当前 live、没有快照）。
+    assert!(
+        switch_precondition_allowing_revoked(&revoked, false, false, true).is_ok(),
+        "开关开时 revoked 目标应放行"
+    );
+    // 开关关：恢复原行为，阻断。
+    assert!(
+        switch_precondition_allowing_revoked(&revoked, false, false, false).is_err(),
+        "开关关时 revoked 目标仍应阻断"
+    );
+    // 既有入口（allow=false）行为不变。
+    assert!(switch_precondition_with_handoff(&revoked, false, false).is_err());
+    // is_revoked 判定正确。
+    assert!(is_revoked(&revoked));
+
+    // 放行切号不解除刷新闸门：revoked 仍 Block。
+    assert_eq!(
+        gate(&revoked, RefreshTrigger::Keepalive),
+        RtGateDecision::Block(RtBlock::Revoked),
+        "开关不得放行被吊销凭据的续期"
+    );
+    // 吊销粘性：note_client_login_pending 不得把 revoked 洗成 official_client。
+    note_client_login_pending(&revoked).expect("调用不崩");
+    let accounts = match store::read_owner_file() {
+        store::OwnerFileState::Loaded(accounts) => accounts,
+        other => panic!("owner 文件应可读：{other:?}"),
+    };
+    let record = accounts
+        .get(&store::account_key(&revoked).expect("账号键"))
+        .expect("记录存在");
+    assert_eq!(record.owner, OwnerState::Revoked, "吊销状态必须保持粘性");
+    assert_ne!(record.reason, "needs_client_login");
+
+    // 其余阻断不受开关影响：response_unknown 即使 allow=true 仍阻断。
+    let unknown = shift_account("acc-allow-unknown", "rt-u");
+    sandbox.account(&unknown);
+    seed(&unknown, OwnerState::ResponseUnknown, 1, "");
+    assert!(
+        switch_precondition_allowing_revoked(&unknown, false, false, true).is_err(),
+        "response_unknown 不在放行范围内"
+    );
+    // official_client 非 live 且无快照：即使 allow=true 仍阻断。
+    let official = shift_account("acc-allow-official", "rt-o");
+    sandbox.account(&official);
+    seed(
+        &official,
+        OwnerState::OfficialClient,
+        1,
+        &fingerprint(&official),
+    );
+    assert!(
+        switch_precondition_allowing_revoked(&official, false, false, true).is_err(),
+        "official_client 不在放行范围内"
+    );
+}

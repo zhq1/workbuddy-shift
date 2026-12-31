@@ -377,4 +377,9 @@ export interface SwitchResult {
   clientLogoutClicked?: boolean;
   /** 自动点击退出按钮失败时的可读原因（需用户手动在客户端退出）。 */
   clientLogoutError?: string;
+  /**
+   * 本地定制：目标账号凭据已吊销（owner=revoked），在「凭据被吊销也能切换并同步数据」
+   * 开关开启时放行切换。此时已清退官方凭据、未写回也未续期，需用户在客户端重新登录。
+   */
+  revokedTargetSwitch?: boolean;
 }

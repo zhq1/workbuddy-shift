@@ -743,6 +743,12 @@ pub fn note_client_login_pending(target: &Value) -> io::Result<()> {
         let record = accounts
             .entry(identity.clone())
             .or_insert_with(|| default_record(target, updated_at));
+        // 吊销粘性：revoked 只能由 OAuth 重登（`note_oauth_relogin`）清除。切到已吊销账号
+        // 后打开客户端会再调本函数，若不拦会把 revoked 洗成 official_client +
+        // needs_client_login，等于悄悄解除吊销状态——必须保持原记录不动。
+        if record.owner == OwnerState::Revoked {
+            return;
+        }
         record.owner = OwnerState::OfficialClient;
         record.generation = 1;
         record.fingerprint = fingerprint.clone();
@@ -1093,6 +1099,30 @@ pub fn switch_precondition_with_handoff(
     target_is_current_live: bool,
     handoff_ready: bool,
 ) -> Result<(), String> {
+    switch_precondition_allowing_revoked(account, target_is_current_live, handoff_ready, false)
+}
+
+/// 目标账号的续期所有权是否为 `revoked`（凭据已被上游吊销，需重新登录）。
+pub fn is_revoked(account: &Value) -> bool {
+    owner_state_lookup(account) == OwnerLookup::State(OwnerState::Revoked)
+}
+
+/// 同 [`switch_precondition_with_handoff`]，但 `allow_revoked=true` 时**只**把 `Revoked`
+/// 一条改为放行（本地定制「凭据被吊销也能切换账户并同步数据」开关，默认开）。
+///
+/// 放行的语义边界：
+/// - 其余阻断（只读设备 / response_unknown / handoff_pending / generation_mismatch /
+///   migration / 文件不可用）**一律不变**；
+/// - 放行只覆盖「切号 + 会话/设置/定时任务同步」，**不**解除刷新闸门——`gate_rt_request`
+///   对 `revoked` 仍恒 Block，被吊销的凭据永远不会被 Shift 拿去续期；
+/// - 调用方必须同时保证：不把该账号凭据写回官方认证文件（改走 `clear_credentials_*`），
+///   且不把 `revoked` 所有权记录改成 `official_client` / `needs_client_login`（吊销粘性）。
+pub fn switch_precondition_allowing_revoked(
+    account: &Value,
+    target_is_current_live: bool,
+    handoff_ready: bool,
+    allow_revoked: bool,
+) -> Result<(), String> {
     let role = store::read_renewal_role();
     if role.role == RenewalRole::ReadOnly {
         return Err(block_message(RtBlock::ReadOnlyDevice));
@@ -1121,6 +1151,9 @@ pub fn switch_precondition_with_handoff(
         OwnerLookup::State(OwnerState::OfficialClient) => {
             Err(block_message(RtBlock::OfficialClientOwned))
         }
+        // 本地定制：凭据被吊销也能切换账户并同步数据（默认开）。仅放行本次切换，
+        // 刷新闸门与吊销粘性记录不受影响；调用方负责清退凭据而非写回。
+        OwnerLookup::State(OwnerState::Revoked) if allow_revoked => Ok(()),
         OwnerLookup::State(OwnerState::Revoked) => Err(block_message(RtBlock::Revoked)),
         OwnerLookup::State(OwnerState::ResponseUnknown) => {
             Err(block_message(RtBlock::ResponseUnknown))

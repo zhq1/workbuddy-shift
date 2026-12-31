@@ -131,20 +131,32 @@ export function notifySwitchResult({
   // 已调用官方退出按钮清掉；必须醒目提示目标账户需要用户亲自发起登录。
   if (res.needsRelogin) {
     const targetName = res.reloginAccount || nickname;
-    const logoutHint =
-      res.reloginMode === "reclaim_clear"
-        ? "已取回老账户客户端凭据到 Shift，已清退官方认证文件中的新账户凭据（账号库保留只读副本，可读取凭据获取积分），客户端已打开"
-        : res.reloginMode === "kill_clear"
-          ? "已吊销老账户客户端凭据，已清退官方认证文件中的新账户凭据（账号库保留只读副本，可读取凭据获取积分），客户端已打开"
-          : res.clientLogoutClicked
-          ? "已调用官方客户端退出按钮"
-          : res.clientLogoutError
-            ? `自动退出失败（${res.clientLogoutError}），请先在官方客户端手动点击「退出登录」`
-            : "请在官方客户端手动点击「退出登录」";
-    const reloginDesc = `原账户已退出，当前切入「${targetName}」需要登录客户端；${logoutHint}。请自己发起登录，登录成功后凭据刷新才算成功，此后凭据只读不可写。`;
-    toast.success(`已退出原账户，当前切入「${targetName}」`, {
-      description: parts.length ? `${reloginDesc} ${parts.join("；")}` : reloginDesc,
-    });
+    if (res.revokedTargetSwitch) {
+      // 本地定制「凭据被吊销也能切换账户并同步数据」：目标账号原本已吊销，本次放行
+      // 切换与数据同步；凭据只清退不写回不续期，提示重新登录而不是「原账户已退出」。
+      const revokedDesc =
+        `目标账户「${targetName}」凭据已被吊销（仍需重新登录）；` +
+        `已放行本次切换并同步数据，已清退官方认证文件中的该账户凭据（不写回、不续期，账号库保留只读副本），` +
+        `客户端已打开，请在官方客户端中重新登录该账户。`;
+      toast.success(`已切换至「${targetName}」（凭据已吊销，需重新登录）`, {
+        description: parts.length ? `${revokedDesc} ${parts.join("；")}` : revokedDesc,
+      });
+    } else {
+      const logoutHint =
+        res.reloginMode === "reclaim_clear"
+          ? "已取回老账户客户端凭据到 Shift，已清退官方认证文件中的新账户凭据（账号库保留只读副本，可读取凭据获取积分），客户端已打开"
+          : res.reloginMode === "kill_clear"
+            ? "已吊销老账户客户端凭据，已清退官方认证文件中的新账户凭据（账号库保留只读副本，可读取凭据获取积分），客户端已打开"
+            : res.clientLogoutClicked
+            ? "已调用官方客户端退出按钮"
+            : res.clientLogoutError
+              ? `自动退出失败（${res.clientLogoutError}），请先在官方客户端手动点击「退出登录」`
+              : "请在官方客户端手动点击「退出登录」";
+      const reloginDesc = `原账户已退出，当前切入「${targetName}」需要登录客户端；${logoutHint}。请自己发起登录，登录成功后凭据刷新才算成功，此后凭据只读不可写。`;
+      toast.success(`已退出原账户，当前切入「${targetName}」`, {
+        description: parts.length ? `${reloginDesc} ${parts.join("；")}` : reloginDesc,
+      });
+    }
   } else {
     // 成功清理：临时备份已回收，不再展示可还原路径；待清理项单独提示，不写进成功文案。
     toast.success(`已切换至「${nickname}」`, {

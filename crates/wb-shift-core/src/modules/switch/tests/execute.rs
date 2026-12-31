@@ -356,3 +356,72 @@ fn resolve_relogin_plan_covers_every_mode_and_launch_combination() {
         }
     }
 }
+
+/// 目标账号凭据处置矩阵：吊销放行档一律清退；重登档清退；off 档快照恢复或写回。
+#[test]
+fn resolve_target_credential_action_covers_policy_matrix() {
+    use super::execute::{resolve_target_credential_action, ReloginPlan, TargetCredentialAction};
+    use TargetCredentialAction::{Clear, RestoreSnapshot, WriteBack};
+
+    // 吊销放行：任何 plan / 任何开关组合都必须清退（绝不写回或快照恢复）。
+    for plan in [
+        ReloginPlan::Upstream { launch: true },
+        ReloginPlan::Upstream { launch: false },
+        ReloginPlan::ReclaimAndClear,
+        ReloginPlan::KillAndClear,
+        ReloginPlan::ClickLogout,
+    ] {
+        for logout_on_switch in [true, false] {
+            for handoff_ready in [true, false] {
+                assert_eq!(
+                    resolve_target_credential_action(plan, true, logout_on_switch, handoff_ready),
+                    Clear,
+                    "revoked_target_switch=true 时只允许清退（plan={plan:?}）"
+                );
+            }
+        }
+    }
+    // 既有行为：退出重登两档清退。
+    for plan in [ReloginPlan::ReclaimAndClear, ReloginPlan::KillAndClear] {
+        for handoff_ready in [true, false] {
+            assert_eq!(
+                resolve_target_credential_action(plan, false, true, handoff_ready),
+                Clear
+            );
+        }
+    }
+    // off 档：有快照（handoff_ready 且 logout_on_switch=false）走快照恢复，否则写回。
+    assert_eq!(
+        resolve_target_credential_action(
+            ReloginPlan::Upstream { launch: true },
+            false,
+            false,
+            true
+        ),
+        RestoreSnapshot
+    );
+    assert_eq!(
+        resolve_target_credential_action(
+            ReloginPlan::Upstream { launch: true },
+            false,
+            false,
+            false
+        ),
+        WriteBack
+    );
+    assert_eq!(
+        resolve_target_credential_action(
+            ReloginPlan::Upstream { launch: true },
+            false,
+            true,
+            true
+        ),
+        WriteBack,
+        "logout_on_switch=true 不适用快照恢复"
+    );
+    // click_logout：写回以触发客户端登录后自动点击退出。
+    assert_eq!(
+        resolve_target_credential_action(ReloginPlan::ClickLogout, false, true, false),
+        WriteBack
+    );
+}

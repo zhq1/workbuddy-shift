@@ -152,6 +152,25 @@ export function ClientLaunchCard() {
           </SelectContent>
         </Select>
       </SettingsFieldRow>
+      <SettingsFieldRow
+        label="凭据被吊销也能切换账户并同步数据"
+        description="默认开启。开启后，凭据已被吊销（仍需重新登录）的账号也能切换过去并照常同步会话、设置与定时任务；被吊销的旧凭据不会被写回官方客户端、也不会被用于续期，切过去后官方认证文件已清退并打开客户端停在登录页，等你自己重新登录。关闭后吊销账号的切换会被直接阻止。"
+        htmlFor="client-launch-allow-revoked-switch"
+        operational
+      >
+        <Switch
+          id="client-launch-allow-revoked-switch"
+          checked={cfg?.allow_revoked_switch ?? true}
+          disabled={busy || !cfg}
+          onCheckedChange={(v) =>
+            void onToggle(
+              { allow_revoked_switch: v },
+              v ? "已开启：凭据被吊销也能切换账户并同步数据" : "已关闭：凭据被吊销的账号将无法切换",
+            )
+          }
+          aria-label="凭据被吊销也能切换账户并同步数据"
+        />
+      </SettingsFieldRow>
     </SettingsGroup>
   );
 }

@@ -107,4 +107,35 @@ describe("ClientLaunchCard 开关 + 退出方式下拉框", () => {
       relogin_mode: "kill_clear",
     });
   });
+  it("新开关：凭据被吊销也能切换账户并同步数据（默认开、独立字段、可保存）", () => {
+    const html = renderToStaticMarkup(createElement(ClientLaunchCard));
+    expect(html).toContain('id="client-launch-allow-revoked-switch"');
+    expect(html).toContain('aria-label="凭据被吊销也能切换账户并同步数据"');
+    expect(html).toContain("凭据被吊销也能切换账户并同步数据");
+    expect(html).toContain("不会被写回");
+    expect(html).toContain("续期");
+    expect(html).toContain("重新登录");
+    // 未加载配置时按默认 true 渲染（自动打开开关 + 本开关均为选中态）
+    expect((html.match(/aria-checked="true"/g) ?? []).length).toBeGreaterThanOrEqual(2);
+
+    const base: ClientLaunchConfig = {
+      no_launch: false,
+      logout_on_switch: true,
+      relogin_mode: "reclaim_clear",
+      allow_revoked_switch: true,
+    };
+    // 关闭开关：只改 allow_revoked_switch，不触碰其余字段
+    expect(mergeClientLaunchConfig(base, { allow_revoked_switch: false })).toEqual({
+      no_launch: false,
+      logout_on_switch: true,
+      relogin_mode: "reclaim_clear",
+      allow_revoked_switch: false,
+    });
+    // 再打开恢复 true；改下拉框不影响 allow_revoked_switch
+    expect(mergeClientLaunchConfig({ ...base, allow_revoked_switch: false }, { allow_revoked_switch: true }).allow_revoked_switch).toBe(true);
+    expect(configFromReloginSelection(base, "off").allow_revoked_switch).toBe(true);
+    expect(configFromReloginSelection(base, "click_logout").allow_revoked_switch).toBe(true);
+    // 旧配置缺少字段也不影响其它映射
+    expect(reloginSelectionOf({ no_launch: false, logout_on_switch: true })).toBe("reclaim_clear");
+  });
 });

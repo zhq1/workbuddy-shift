@@ -12,6 +12,11 @@
 //!   `Revoked`（不取回）；`"click_logout"` 为同步会话后写入新账户凭据并启动客户端、等稳定后
 //!   自动点击官方「退出登录」按钮并确认（需 macOS 辅助功能授权 / Windows UIAutomation）。
 //!   仅在 `logout_on_switch=true` 时生效。
+//! - `allow_revoked_switch`：默认 `true`（凭据被吊销也能切换账户并同步数据）；设为 `false`
+//!   恢复原行为——目标账号凭据已吊销（owner=`revoked`）时切号前置闸直接拒绝。
+//!   开启时只放行「切换 + 会话/设置/定时任务同步」：被吊销的凭据**绝不写回官方认证文件、
+//!   绝不被拿去续期**，切过去后清退官方凭据并写 `.logged-out`，客户端停在登录页等用户
+//!   重新登录；目标账号的 `revoked` 所有权状态保持粘性不变。
 //!
 //! 该文件仅本机、不进设置包导出。读取失败时各字段独立回退默认值，绝不因为配置损坏
 //! 而意外禁止打开客户端或意外保留旧登录态。
@@ -58,6 +63,7 @@ pub fn default_client_launch_config() -> Value {
         "no_launch": false,
         "logout_on_switch": true,
         "relogin_mode": DEFAULT_RELOGIN_MODE.as_str(),
+        "allow_revoked_switch": true,
     })
 }
 
@@ -97,6 +103,12 @@ pub(crate) fn resolve_client_launch_config(input: Option<&Value>) -> Value {
     {
         cfg["relogin_mode"] = json!(mode.as_str());
     }
+    if let Some(allow_revoked) = map
+        .and_then(|map| map.get("allow_revoked_switch"))
+        .and_then(Value::as_bool)
+    {
+        cfg["allow_revoked_switch"] = json!(allow_revoked);
+    }
     cfg
 }
 
@@ -115,6 +127,9 @@ pub fn save_client_launch_config(cfg: &Value) -> std::io::Result<()> {
         .and_then(ReloginMode::parse)
     {
         merged["relogin_mode"] = json!(mode.as_str());
+    }
+    if let Some(allow_revoked) = cfg.get("allow_revoked_switch").and_then(Value::as_bool) {
+        merged["allow_revoked_switch"] = json!(allow_revoked);
     }
     std::fs::create_dir_all(store_dir())?;
     let content = serde_json::to_string_pretty(&merged).unwrap_or_default();
@@ -144,6 +159,17 @@ pub fn relogin_mode() -> ReloginMode {
         .and_then(Value::as_str)
         .and_then(ReloginMode::parse)
         .unwrap_or(DEFAULT_RELOGIN_MODE)
+}
+
+/// 读取「凭据被吊销也能切换账户并同步数据」开关（默认 `true`）。
+///
+/// 仅供切号执行层读取；与刷新闸门无关——被吊销账号的自动/手动续期一律保持阻断，
+/// 不会因为本开关被放行。
+pub fn allow_revoked_switch_enabled() -> bool {
+    load_client_launch_config()
+        .get("allow_revoked_switch")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }
 
 #[cfg(test)]
@@ -216,6 +242,36 @@ mod tests {
         }
         assert_eq!(ReloginMode::parse("off"), None);
         assert_eq!(ReloginMode::parse(""), None);
+    }
+
+    /// 新开关 `allow_revoked_switch`：缺省/非法值回退 true，显式 false 保留，且不影响其余字段。
+    #[test]
+    fn allow_revoked_switch_defaults_true_and_roundtrip() {
+        // 缺省（旧配置文件没有该字段）→ true
+        let cfg = resolve_client_launch_config(None);
+        assert_eq!(cfg["allow_revoked_switch"], json!(true));
+        let legacy = resolve_client_launch_config(Some(&json!({
+            "no_launch": false,
+            "logout_on_switch": true,
+            "relogin_mode": "reclaim_clear"
+        })));
+        assert_eq!(legacy["allow_revoked_switch"], json!(true));
+        // 显式 false 保留
+        let disabled = resolve_client_launch_config(Some(&json!({
+            "allow_revoked_switch": false,
+            "logout_on_switch": true,
+            "relogin_mode": "click_logout"
+        })));
+        assert_eq!(disabled["allow_revoked_switch"], json!(false));
+        assert_eq!(disabled["logout_on_switch"], json!(true));
+        assert_eq!(disabled["relogin_mode"], json!("click_logout"));
+        // 非法类型回退 true
+        let malformed = resolve_client_launch_config(Some(&json!({
+            "allow_revoked_switch": "false"
+        })));
+        assert_eq!(malformed["allow_revoked_switch"], json!(true));
+        // 字段独立性：只改 allow_revoked_switch 不动其余字段
+        assert_eq!(disabled["no_launch"], json!(false));
     }
 
     fn relogin_mode_from(cfg: &Value) -> ReloginMode {
