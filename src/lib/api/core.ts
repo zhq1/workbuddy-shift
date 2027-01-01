@@ -175,6 +175,7 @@ const ROUTES: Record<string, Route> = {
   save_token_history_config: { method: "POST", path: "/api/token-history/config" },
   clear_deleted_token_history: { method: "POST", path: "/api/token-history/clear" },
   get_rate_limits: { method: "GET", path: "/api/rate-limits" },
+  get_model_quota_progress: { method: "POST", path: "/api/rate-limits/quota-progress" },
   get_rate_limit_hook_status: { method: "GET", path: "/api/rate-limits/hook-status" },
   install_rate_limit_hook: { method: "POST", path: "/api/rate-limits/install-hook" },
   uninstall_rate_limit_hook: { method: "POST", path: "/api/rate-limits/uninstall-hook" },

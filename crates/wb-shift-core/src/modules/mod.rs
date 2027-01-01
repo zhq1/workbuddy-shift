@@ -32,6 +32,7 @@ pub mod limits;
 #[cfg(target_os = "linux")]
 pub mod linux_keyring;
 pub mod locks;
+pub mod model_quota;
 pub mod notifications;
 pub mod oauth;
 pub mod official_usage;

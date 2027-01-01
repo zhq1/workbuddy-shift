@@ -245,6 +245,10 @@ pub fn router(state: SharedState) -> Router {
         )
         .route("/api/rate-limits", get(api_rate_limits))
         .route(
+            "/api/rate-limits/quota-progress",
+            post(api_model_quota_progress),
+        )
+        .route(
             "/api/rate-limits/hook-status",
             get(api_rate_limit_hook_status),
         )

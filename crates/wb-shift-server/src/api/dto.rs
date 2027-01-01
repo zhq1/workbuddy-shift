@@ -187,6 +187,13 @@ pub(crate) struct ExportAccountsToPathRequest {
     pub(crate) path: String,
 }
 
+/// `POST /api/rate-limits/quota-progress`。
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct ModelQuotaProgressRequest {
+    pub(crate) account_ids: Vec<String>,
+}
+
 /// `POST /api/import/preview`。
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

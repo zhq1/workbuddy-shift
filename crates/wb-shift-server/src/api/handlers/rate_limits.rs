@@ -21,6 +21,19 @@ pub(crate) async fn api_rate_limits() -> Response {
     }
 }
 
+/// POST /api/rate-limits/quota-progress —— 官方模型免费额度/限流进度（只读查询）。
+///
+/// 只读、不刷新令牌、不自动授权；与桌面端共用 `model_quota::get_model_quota_progress`。
+pub(crate) async fn api_model_quota_progress(
+    payload: Result<Json<ModelQuotaProgressRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let request = match parse_body(payload) {
+        Ok(request) => request,
+        Err(rejection) => return invalid_body(rejection),
+    };
+    json_ok(model_quota::get_model_quota_progress(&request.account_ids).await)
+}
+
 /// GET /api/rate-limits/hook-status —— hook 安装状态（脚本 + 三处客户端配置逐项结果）。
 pub(crate) async fn api_rate_limit_hook_status() -> Response {
     match tokio::task::spawn_blocking(limits::rate_limit_hook_status).await {

@@ -147,7 +147,14 @@ export function useAccountsPage() {
     visibleAccounts,
     travelAvailable,
   });
-  const { rateLimitMap, rateLimitBorrowedMap, rateLimitEnabled } = useRateLimitSignals();
+  // 官方模型免费额度进度只读查询：只查可见的「需重新登录」账号（refresh token 被吊销也能查，
+  // access token 仍有效），补上本地日志没有 429 时的模型恢复时间。
+  const quotaAccountIds = useMemo(
+    () => visibleAccounts.filter((account) => account.needsRelogin).map((account) => account.id).sort(),
+    [visibleAccounts],
+  );
+  const { rateLimitMap, rateLimitBorrowedMap, rateLimitEnabled } =
+    useRateLimitSignals(quotaAccountIds);
   const {
     codebuddyCli,
     codebuddyCnIde,

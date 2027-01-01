@@ -463,6 +463,7 @@ pub fn run() {
             commands::save_token_history_config,
             commands::clear_deleted_token_history,
             commands::get_rate_limits,
+            commands::get_model_quota_progress,
             commands::get_rate_limit_hook_status,
             commands::install_rate_limit_hook,
             commands::uninstall_rate_limit_hook,

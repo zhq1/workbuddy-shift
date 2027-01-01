@@ -544,6 +544,7 @@ const SOURCE_LABELS: Record<string, string> = {
   "codebuddy-ide": "CodeBuddy IDE",
   "codebuddy-cn-ide": "CodeBuddy CN IDE",
   "vscode-ext": "VS Code 插件",
+  "quota-api": "官方额度",
 };
 
 const sourceLabelOf = (source?: string) =>

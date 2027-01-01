@@ -29,6 +29,7 @@ pub(crate) fn source_label(source: &str) -> &'static str {
         "codebuddy-ide" => "CodeBuddy IDE",
         "codebuddy-cn-ide" => "CodeBuddy CN IDE",
         "vscode-ext" => "VS Code 插件",
+        "quota-api" => "官方额度",
         _ => "其它客户端",
     }
 }

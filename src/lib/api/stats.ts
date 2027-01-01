@@ -12,6 +12,7 @@ import type {
   TokenHistoryClearResult,
   TokenHistoryConfig,
   TokenStatistics,
+  ModelQuotaProgressPayload,
   RateLimitConfig,
   RateLimitHookStatus,
   RateLimitsPayload,
@@ -120,6 +121,14 @@ export function clearDeletedTokenHistory(): Promise<TokenHistoryClearResult> {
  */
 export function getRateLimits(): Promise<RateLimitsPayload> {
   return call("get_rate_limits");
+}
+
+/**
+ * 官方模型免费额度/限流进度（只读）：用账号当前 access token 查询
+ * `/v2/chat/rate-limit/progress`，不刷新令牌、不调用授权接口；后端按账号缓存 90 秒。
+ */
+export function getModelQuotaProgress(accountIds: string[]): Promise<ModelQuotaProgressPayload> {
+  return call("get_model_quota_progress", { accountIds });
 }
 
 /** 限额 hook 安装状态（脚本 + 三处客户端配置）。 */

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useVisibleInterval } from "@/hooks/use-visible-interval";
 import * as api from "@/lib/api";
 import type { RateLimitBorrowed, RateLimitEntry } from "@/lib/types";
+import { mergeRateLimitMaps, quotaEntriesByAccount } from "./model-quota";
 import {
   RATE_LIMIT_FETCH_FLOOR_MS,
   shouldFetchRateLimits,
@@ -22,9 +23,15 @@ import {
  *
  * 容错：老版本后端没有该命令、或本次拉取失败时**保留上一次的台账**——一次瞬时失败
  * 不应该把已经渲染出来的 chip 全部抹掉；首次加载时 map 本就为空，保留也不会误显示。
+ *
+ * 官方额度补充：对传入的账号（账号页传「需重新登录」的可见账号）再查官方
+ * `/v2/chat/rate-limit/progress`；它只用当前 access token，refresh token 已吊销也能查，
+ * 用来补上「本地日志没有 429、但官方模型免费额度已用尽」的恢复时刻。两路结果按
+ * 「同账号同模型取更晚的 resetAt」合并（见 `model-quota.ts`）。
  */
-export function useRateLimitSignals() {
-  const [rateLimitMap, setRateLimitMap] = useState<Record<string, RateLimitEntry[]>>({});
+export function useRateLimitSignals(reloginAccountIds: string[] = []) {
+  const [localMap, setLocalMap] = useState<Record<string, RateLimitEntry[]>>({});
+  const [quotaMap, setQuotaMap] = useState<Record<string, RateLimitEntry[]>>({});
   /** 跨客户端兜底（13-B）：只在后端给出 borrowed 时才有值。 */
   const [rateLimitBorrowedMap, setRateLimitBorrowedMap] = useState<
     Record<string, RateLimitBorrowed>
@@ -36,6 +43,25 @@ export function useRateLimitSignals() {
   const [rateLimitEnabled, setRateLimitEnabled] = useState<boolean | null>(null);
   /** 上次成功拉取的时刻（`Date.now()`）；`0` = 本进程还没成功拉过。 */
   const lastFetchAtRef = useRef(0);
+  /** 最新一批需要查官方额度的账号 id（渲染期同步到 ref，供异步函数读取）。 */
+  const quotaIdsRef = useRef<string[]>([]);
+  quotaIdsRef.current = reloginAccountIds;
+  const reloginKey = reloginAccountIds.join("\u0000");
+
+  async function loadQuotas() {
+    if (rateLimitEnabled !== true) return;
+    const ids = quotaIdsRef.current;
+    if (ids.length === 0) {
+      setQuotaMap((prev) => (Object.keys(prev).length > 0 ? {} : prev));
+      return;
+    }
+    try {
+      const payload = await api.getModelQuotaProgress(ids);
+      setQuotaMap(quotaEntriesByAccount(payload, Date.now()));
+    } catch {
+      // 官方额度只是补充：失败保留上一次结果（后端本身也有 90s 缓存），不弹错误。
+    }
+  }
 
   async function loadRateLimits(options?: { force?: boolean }) {
     if (rateLimitEnabled !== true) return;
@@ -50,18 +76,28 @@ export function useRateLimitSignals() {
         if (entry.limited?.length) next[entry.accountId] = entry.limited;
         if (entry.borrowed) borrowed[entry.accountId] = entry.borrowed;
       }
-      setRateLimitMap(next);
+      setLocalMap(next);
       setRateLimitBorrowedMap(borrowed);
       // 只在成功时推进节流基准：失败后下一轮立刻重试，不让一次瞬时失败把刷新推迟 1 分钟。
       lastFetchAtRef.current = Date.now();
     } catch {
       // 保留上一次的台账（见上方容错说明），不弹错误、不影响账号页其它功能。
     }
+    // 本地台账刷新时顺带刷新官方额度（后端按账号缓存 90s，命中缓存时不发网络请求）。
+    void loadQuotasRef.current();
   }
 
   // 事件监听与定时器都需要「最新」的刷新函数：直接闭包捕获会指向旧引用。
   const loadRateLimitsRef = useRef(loadRateLimits);
   loadRateLimitsRef.current = loadRateLimits;
+  const loadQuotasRef = useRef(loadQuotas);
+  loadQuotasRef.current = loadQuotas;
+
+  // 账号集合变化（如某账号被标为需重登）时立即查一次官方额度，不等下一轮轮询。
+  useEffect(() => {
+    if (rateLimitEnabled !== true) return;
+    void loadQuotasRef.current();
+  }, [reloginKey, rateLimitEnabled]);
 
   // 兜底轮询：页面可见时按防抖下限（20s）唤醒，由 shouldFetchRateLimits 决定是否真拉。
   // 定时器必须比刷新间隔（1 分钟）更密：如果两者相等，每次 tick 都会因为「上次拉取
@@ -109,5 +145,9 @@ export function useRateLimitSignals() {
     };
   }, []);
 
+  const rateLimitMap = useMemo(
+    () => mergeRateLimitMaps(localMap, quotaMap),
+    [localMap, quotaMap],
+  );
   return { rateLimitMap, rateLimitBorrowedMap, rateLimitEnabled };
 }

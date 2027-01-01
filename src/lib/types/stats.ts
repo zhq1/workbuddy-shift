@@ -186,6 +186,34 @@ export interface RateLimitsPayload {
   accounts: AccountRateLimits[];
 }
 
+/** 官方模型免费额度进度（`/v2/chat/rate-limit/progress`）的单个模型条目。 */
+export interface ModelQuotaProgressEntry {
+  model: string;
+  status: "normal" | "exhausted" | "pending_auth" | "authorized";
+  /** 已用百分比（0–100）。 */
+  percent: number;
+  /** 剩余百分比：normal = 100 - percent；其余状态为 0。 */
+  remainingPercent: number;
+  /** 官方给出的重置时刻（毫秒）；null = 没有活动窗口。 */
+  resetAt: number | null;
+  /** 免费额度是否受限（非 normal 或已用满 100%）。 */
+  limited: boolean;
+}
+
+/** 单个账号的官方额度进度结果。 */
+export interface ModelQuotaAccountResult {
+  accountId: string;
+  ok: boolean;
+  fetchedAt?: number;
+  models?: ModelQuotaProgressEntry[];
+  error?: string;
+}
+
+/** 官方模型额度进度回包（只读查询；不依赖 refresh token）。 */
+export interface ModelQuotaProgressPayload {
+  accounts: ModelQuotaAccountResult[];
+}
+
 /** 一处客户端 hook 配置的安装状态。 */
 export interface RateLimitHookTarget {
   /** 备份标签（codebuddy / workbuddy / workbuddy-ai）。 */

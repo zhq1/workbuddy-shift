@@ -3,7 +3,7 @@
 //! 唯一 Tauri IPC 边界的一部分；只做参数解析、边界校验与错误字符串化，业务逻辑在 wb-shift-core。
 
 use serde_json::Value;
-use wb_shift_core::modules::{limits, rate_limit_hook};
+use wb_shift_core::modules::{limits, model_quota, rate_limit_hook};
 
 /// GET /api/rate-limits —— 模型限额台账（全部账号当前受限的模型与官方恢复时刻）。
 ///
@@ -14,6 +14,15 @@ pub async fn get_rate_limits() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(limits::get_rate_limits)
         .await
         .map_err(|error| format!("扫描模型限额失败: {error}"))
+}
+
+/// POST /api/rate-limits/quota-progress —— 官方模型免费额度/限流进度（只读查询）。
+///
+/// 只使用账号当前 access token（不刷新令牌、不调用授权接口），refresh token 被吊销但
+/// access token 仍有效的账号同样可查；每个账号有 90 秒内存缓存，不占主线程。
+#[tauri::command]
+pub async fn get_model_quota_progress(account_ids: Vec<String>) -> Result<Value, String> {
+    Ok(model_quota::get_model_quota_progress(&account_ids).await)
 }
 
 /// GET /api/rate-limits/hook-status —— hook 安装状态（脚本 + 三处客户端配置逐项结果）。
