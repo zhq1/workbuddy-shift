@@ -89,6 +89,7 @@ export function AccountCard(props: AccountCardProps) {
           credit={props.credit}
           creditLoading={props.creditLoading}
           creditUpdatedAt={props.creditUpdatedAt}
+          allowRevokedReadonly={props.allowRevokedReadonly}
           name={name}
         />
         {!compact && <AccountCardActions {...props} />}

@@ -67,6 +67,12 @@ interface AccountCreditSectionProps {
   credit?: CreditExpiry;
   creditLoading?: boolean;
   creditUpdatedAt?: number;
+  /**
+   * 本地定制「凭据被吊销也能只读查询面板数据」（默认开）。
+   * 开启时吊销账号照常渲染积分区（在数据上方保留一条「需重新登录」提示）；
+   * 关闭时回到旧行为（吊销账号只显示「需重新登录」，不渲染积分数据）。
+   */
+  allowRevokedReadonly?: boolean;
   name: string;
 }
 
@@ -99,6 +105,7 @@ export function CreditSectionBody({
   credit,
   creditLoading,
   creditUpdatedAt,
+  allowRevokedReadonly = true,
   name,
   failure,
 }: CreditSectionBodyProps) {
@@ -115,23 +122,38 @@ export function CreditSectionBody({
   return (
     <>
       <section className={cn("flex min-w-0 flex-1 flex-col", compact ? "px-3.5 pb-4 pt-3" : "px-5 pb-5 pt-4")}>
-        {account.needsRelogin ? (
+        {account.needsRelogin && !allowRevokedReadonly ? (
+          /* 关闭「凭据被吊销也能只读查询面板数据」时的旧行为：吊销账号只显示原因，不渲染积分。 */
           <div className="flex min-w-0 items-start gap-2 py-3 text-sm text-danger">
             <Coins className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <p className="min-w-0 break-words">
               {reloginReason ? `需重新登录：${reloginReason}` : "需重新登录"}
             </p>
           </div>
-        ) : /*
+        ) : (
+          <>
+            {account.needsRelogin ? (
+              /* 本地定制「凭据被吊销也能只读查询面板数据」（默认开）：吊销的只是 refresh
+                 token，access token 往往仍有效（签到能成功就是证据），积分 / 官方用量明细
+                 的只读查询链路不拦吊销账号。这里保留一条紧凑的原因提示，但不再顶掉查询
+                 结果——用户不需要重新登录也能看到面板数据在更新。 */
+              <div className="flex min-w-0 items-start gap-2 pb-2 text-xs text-danger">
+                <Coins className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                <p className="min-w-0 break-words">
+                  {reloginReason ? `需重新登录：${reloginReason}` : "需重新登录"}
+                </p>
+              </div>
+            ) : null}
+            {/*
           刷新中但**手里已有上一次的数据**：继续把那组数字显示出来，只在角落打一个转圈。
           以前这里是 `creditLoading` 优先，一刷新就把整块换成「积分查询中…」——
           十几个账号并发采、慢的那个要几十秒，于是先回来的账号也跟着一起被遮住，
           整页看起来像卡死。现在每个账号的响应回来就自己替换，互不等待。
           首次加载（无任何数据）仍保留骨架文案，那时没有可显示的旧值。
-        */
-        creditLoading && !hasData ? (
-          <div className="flex items-center gap-2 py-3 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />积分查询中…</div>
-        ) : !credit || !credit.ok ? (
+        */}
+            {creditLoading && !hasData ? (
+              <div className="flex items-center gap-2 py-3 text-sm text-muted-foreground"><Loader2 className="size-4 animate-spin" />积分查询中…</div>
+            ) : !credit || !credit.ok ? (
           /* 首次加载就失败：给分级后的中文结论（不出现 reqwest 原文 / URL）。
              原文只放在 `title` 里，需要排障的人仍能读到。 */
           failureView ? (
@@ -213,10 +235,11 @@ export function CreditSectionBody({
                 })
               )}
             </div>
+            </>
+          )}
           </>
         )}
       </section>
-
       <Dialog open={resourcesOpen} onOpenChange={setResourcesOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>

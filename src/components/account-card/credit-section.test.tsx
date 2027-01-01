@@ -30,7 +30,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const TONES = creditBarTones("theme");
 
-it("账号需重登时，卡片正文优先显示真实续期拒绝原因", () => {
+it("账号需重登且只读查询开关关闭时，卡片正文只显示续期拒绝原因（旧行为）", () => {
   const account: AccountMeta = {
     id: "fixture-account",
     uid: null,
@@ -49,12 +49,90 @@ it("账号需重登时，卡片正文优先显示真实续期拒绝原因", () =
     compact: false,
     credit: { ok: false, error: "登录已失效，需要重新登录" },
     creditLoading: true,
+    allowRevokedReadonly: false,
     name: "测试账号",
   }));
 
   expect(html).toContain(`需重新登录：${account.needsReloginReason}`);
   expect(html).not.toContain("登录已失效，需要重新登录");
   expect(html).not.toContain("积分查询中");
+});
+
+/**
+ * 本地定制「凭据被吊销也能只读查询面板数据」（默认开）：
+ * 吊销账号的积分区照常渲染（提示行与数据并存），开关缺省按开启处理。
+ */
+function revokedAccount(): AccountMeta {
+  return {
+    id: "fixture-revoked",
+    uid: null,
+    email: null,
+    nickname: null,
+    enterpriseName: null,
+    expiresAt: null,
+    refreshExpiresAt: null,
+    refreshedAt: null,
+    createdAt: null,
+    needsRelogin: true,
+    needsReloginReason: "续期被拒（code=12153）：refresh token revoked",
+  };
+}
+
+it("吊销账号 + 开关默认开：提示行与积分数据并存", () => {
+  const html = renderToStaticMarkup(createElement(AccountCreditSection, {
+    account: revokedAccount(),
+    compact: false,
+    credit: {
+      ok: true,
+      totalRemaining: 1234,
+      expiringSoonRemaining: 0,
+      unlimited: false,
+      resources: [],
+    },
+    creditLoading: false,
+    name: "吊销账号",
+  }));
+
+  expect(html).toContain("需重新登录：续期被拒（code=12153）：refresh token revoked");
+  expect(html).toContain("1,234");
+  expect(html).toContain("近期到期");
+  // 数据与提示并存：不能只有提示行（旧行为）而没有积分数字
+  expect(html).toContain("个积分包");
+});
+
+it("吊销账号 + 显式关闭开关：回到只显示提示行的旧行为", () => {
+  const html = renderToStaticMarkup(createElement(AccountCreditSection, {
+    account: revokedAccount(),
+    compact: false,
+    credit: {
+      ok: true,
+      totalRemaining: 1234,
+      expiringSoonRemaining: 0,
+      unlimited: false,
+      resources: [],
+    },
+    creditLoading: false,
+    allowRevokedReadonly: false,
+    name: "吊销账号",
+  }));
+
+  expect(html).toContain("需重新登录：续期被拒（code=12153）：refresh token revoked");
+  expect(html).not.toContain("1,234");
+  expect(html).not.toContain("近期到期");
+});
+
+it("吊销账号 + 开关开但查询中：提示行与查询中骨架并存", () => {
+  const html = renderToStaticMarkup(createElement(AccountCreditSection, {
+    account: revokedAccount(),
+    compact: false,
+    credit: undefined,
+    creditLoading: true,
+    allowRevokedReadonly: true,
+    name: "吊销账号",
+  }));
+
+  expect(html).toContain("需重新登录：续期被拒（code=12153）：refresh token revoked");
+  expect(html).toContain("积分查询中");
 });
 
 function resource(expireAt: number | null, expiringSoon = false, expired = false): CreditResource {

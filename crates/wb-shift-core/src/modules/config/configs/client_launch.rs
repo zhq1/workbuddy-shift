@@ -17,6 +17,12 @@
 //!   开启时只放行「切换 + 会话/设置/定时任务同步」：被吊销的凭据**绝不写回官方认证文件、
 //!   绝不被拿去续期**，切过去后清退官方凭据并写 `.logged-out`，客户端停在登录页等用户
 //!   重新登录；目标账号的 `revoked` 所有权状态保持粘性不变。
+//! - `allow_revoked_readonly_query`：默认 `true`（凭据被吊销也能只读查询面板数据）。
+//!   吊销的只是 refresh token，access token 在服务端往往仍有效（签到/积分查询可成功）。
+//!   开启时前端账号卡对吊销账号照常发起并展示**只读查询**结果：积分余额、套餐周期
+//!   重置时间、官方请求用量明细（每模型统计）；token 轮换仍被刷新闸门阻断，「立即续期」
+//!   仍按吊销拒绝。关闭后吊销账号回到「只显示需重新登录、不查询」的旧行为。
+//!   模型限流恢复时间（429 台账）来自客户端/CLI/IDE 本地事件，与本开关无关。
 //!
 //! 该文件仅本机、不进设置包导出。读取失败时各字段独立回退默认值，绝不因为配置损坏
 //! 而意外禁止打开客户端或意外保留旧登录态。
@@ -64,6 +70,7 @@ pub fn default_client_launch_config() -> Value {
         "logout_on_switch": true,
         "relogin_mode": DEFAULT_RELOGIN_MODE.as_str(),
         "allow_revoked_switch": true,
+        "allow_revoked_readonly_query": true,
     })
 }
 
@@ -109,6 +116,12 @@ pub(crate) fn resolve_client_launch_config(input: Option<&Value>) -> Value {
     {
         cfg["allow_revoked_switch"] = json!(allow_revoked);
     }
+    if let Some(allow_readonly) = map
+        .and_then(|map| map.get("allow_revoked_readonly_query"))
+        .and_then(Value::as_bool)
+    {
+        cfg["allow_revoked_readonly_query"] = json!(allow_readonly);
+    }
     cfg
 }
 
@@ -130,6 +143,12 @@ pub fn save_client_launch_config(cfg: &Value) -> std::io::Result<()> {
     }
     if let Some(allow_revoked) = cfg.get("allow_revoked_switch").and_then(Value::as_bool) {
         merged["allow_revoked_switch"] = json!(allow_revoked);
+    }
+    if let Some(allow_readonly) = cfg
+        .get("allow_revoked_readonly_query")
+        .and_then(Value::as_bool)
+    {
+        merged["allow_revoked_readonly_query"] = json!(allow_readonly);
     }
     std::fs::create_dir_all(store_dir())?;
     let content = serde_json::to_string_pretty(&merged).unwrap_or_default();
@@ -168,6 +187,17 @@ pub fn relogin_mode() -> ReloginMode {
 pub fn allow_revoked_switch_enabled() -> bool {
     load_client_launch_config()
         .get("allow_revoked_switch")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+/// 读取「凭据被吊销也能只读查询面板数据」开关（默认 `true`）。
+///
+/// 只影响前端是否对吊销账号发起并展示只读查询（积分 / 官方用量明细）；
+/// 刷新闸门与续期路径不受影响。
+pub fn allow_revoked_readonly_query_enabled() -> bool {
+    load_client_launch_config()
+        .get("allow_revoked_readonly_query")
         .and_then(Value::as_bool)
         .unwrap_or(true)
 }
@@ -272,6 +302,30 @@ mod tests {
         assert_eq!(malformed["allow_revoked_switch"], json!(true));
         // 字段独立性：只改 allow_revoked_switch 不动其余字段
         assert_eq!(disabled["no_launch"], json!(false));
+    }
+
+    /// 新开关 `allow_revoked_readonly_query`：缺省/非法值回退 true，显式 false 保留，
+    /// 与 `allow_revoked_switch` 相互独立。
+    #[test]
+    fn allow_revoked_readonly_query_defaults_true_and_independent() {
+        let cfg = resolve_client_launch_config(None);
+        assert_eq!(cfg["allow_revoked_readonly_query"], json!(true));
+        let disabled = resolve_client_launch_config(Some(&json!({
+            "allow_revoked_readonly_query": false,
+            "allow_revoked_switch": true,
+            "relogin_mode": "reclaim_clear"
+        })));
+        assert_eq!(disabled["allow_revoked_readonly_query"], json!(false));
+        assert_eq!(disabled["allow_revoked_switch"], json!(true));
+        assert_eq!(disabled["relogin_mode"], json!("reclaim_clear"));
+        let malformed = resolve_client_launch_config(Some(&json!({
+            "allow_revoked_readonly_query": 1
+        })));
+        assert_eq!(malformed["allow_revoked_readonly_query"], json!(true));
+        let malformed_switch = resolve_client_launch_config(Some(&json!({
+            "allow_revoked_switch": 0
+        })));
+        assert_eq!(malformed_switch["allow_revoked_switch"], json!(true));
     }
 
     fn relogin_mode_from(cfg: &Value) -> ReloginMode {

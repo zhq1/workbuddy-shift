@@ -171,6 +171,25 @@ export function ClientLaunchCard() {
           aria-label="凭据被吊销也能切换账户并同步数据"
         />
       </SettingsFieldRow>
+      <SettingsFieldRow
+        label="凭据被吊销也能只读查询面板数据"
+        description="默认开启。吊销的只是 refresh token，access token 在服务端往往仍有效（签到能成功就是证据）；开启后账号卡对吊销账号照常发起并展示只读查询结果：积分余额、套餐周期重置时间、官方请求用量明细（每模型统计），「需重新登录」提示仍保留。不做 token 轮换，「立即续期」仍按吊销拒绝。模型限流恢复时间来自客户端 429 事件台账，与本开关无关。关闭后吊销账号回到只显示「需重新登录」的旧行为。"
+        htmlFor="client-launch-allow-revoked-readonly"
+        operational
+      >
+        <Switch
+          id="client-launch-allow-revoked-readonly"
+          checked={cfg?.allow_revoked_readonly_query ?? true}
+          disabled={busy || !cfg}
+          onCheckedChange={(v) =>
+            void onToggle(
+              { allow_revoked_readonly_query: v },
+              v ? "已开启：凭据被吊销也能只读查询面板数据" : "已关闭：吊销账号不再查询面板数据",
+            )
+          }
+          aria-label="凭据被吊销也能只读查询面板数据"
+        />
+      </SettingsFieldRow>
     </SettingsGroup>
   );
 }

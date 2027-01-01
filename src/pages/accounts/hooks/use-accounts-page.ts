@@ -169,6 +169,30 @@ export function useAccountsPage() {
    */
   const credentialConfig = useCredentialConfig();
 
+  /**
+   * 本地定制「凭据被吊销也能只读查询面板数据」（默认开）。
+   *
+   * 吊销的只是 refresh token；access token 在服务端往往仍有效（签到能成功就是证据），
+   * 积分 / 官方用量明细的只读查询链路本身不拦吊销账号。开启时账号页对吊销账号照常
+   * 补拉并展示这些数据；关闭时回到旧行为（补积分跳过、卡片只显示「需重新登录」）。
+   */
+  const [allowRevokedReadonly, setAllowRevokedReadonly] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .getClientLaunchConfig()
+      .then((config) => {
+        if (!cancelled) setAllowRevokedReadonly(config?.allow_revoked_readonly_query ?? true);
+      })
+      .catch(() => {
+        // 读取失败按默认开处理：查询是只读的，最坏情况是多一次 401 失败记录。
+        if (!cancelled) setAllowRevokedReadonly(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   useEffect(() => {
     void fetchAll();
   }, [fetchAll]);
@@ -177,15 +201,16 @@ export function useAccountsPage() {
   // 首屏卡片反而一直停在「积分查询中」。剩余账号由网格滚到下一批时再补（见 accounts-grid）。
   useEffect(() => {
     if (!visibleAccounts.length) return;
-    // `needsRelogin` 的账号本来就没有可用凭据，查积分只会再吃一次 401；跳过它，
-    // 首屏的 3 并发池才不会被这类必失败请求占住。
+    // 关闭「吊销账号只读查询」时跳过 `needsRelogin` 的账号：它们大概率只剩 401，
+    // 首屏的 3 并发池不该被必失败请求占住。开关开启（默认）时不过滤——
+    // access token 往往仍有效，查询结果直接上卡。
     void ensureCredits(
       visibleAccounts
         .slice(0, 80)
-        .filter((account) => !account.needsRelogin)
+        .filter((account) => allowRevokedReadonly || !account.needsRelogin)
         .map((account) => account.id),
     );
-  }, [visibleAccounts, ensureCredits]);
+  }, [visibleAccounts, ensureCredits, allowRevokedReadonly]);
 
   /** 刷新按钮的可访问名：两档都会顺带签到（#119 起国际版签到已支持）。 */
   const refreshCreditsLabel = checkinAvailable
@@ -579,6 +604,8 @@ export function useAccountsPage() {
     creditUpdatedAtMap,
     refreshingCredits,
     ensureCredits,
+    /** 本地定制「凭据被吊销也能只读查询面板数据」（默认开）。 */
+    allowRevokedReadonly,
     // 页面能力开关与信号
     checkinAvailable,
     travelAvailable,

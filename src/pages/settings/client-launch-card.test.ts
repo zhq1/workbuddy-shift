@@ -138,4 +138,47 @@ describe("ClientLaunchCard 开关 + 退出方式下拉框", () => {
     // 旧配置缺少字段也不影响其它映射
     expect(reloginSelectionOf({ no_launch: false, logout_on_switch: true })).toBe("reclaim_clear");
   });
+
+  it("新开关：凭据被吊销也能只读查询面板数据（默认开、与切换开关相互独立）", () => {
+    const html = renderToStaticMarkup(createElement(ClientLaunchCard));
+    expect(html).toContain('id="client-launch-allow-revoked-readonly"');
+    expect(html).toContain('aria-label="凭据被吊销也能只读查询面板数据"');
+    expect(html).toContain("凭据被吊销也能只读查询面板数据");
+    expect(html).toContain("只读查询");
+    expect(html).toContain("官方请求用量明细");
+    expect(html).toContain("立即续期");
+
+    const base: ClientLaunchConfig = {
+      no_launch: false,
+      logout_on_switch: true,
+      relogin_mode: "reclaim_clear",
+      allow_revoked_switch: false,
+      allow_revoked_readonly_query: true,
+    };
+    // 关闭只读查询开关：只改该字段，不动 allow_revoked_switch
+    expect(mergeClientLaunchConfig(base, { allow_revoked_readonly_query: false })).toEqual({
+      no_launch: false,
+      logout_on_switch: true,
+      relogin_mode: "reclaim_clear",
+      allow_revoked_switch: false,
+      allow_revoked_readonly_query: false,
+    });
+    // 打开切换开关不影响只读查询开关
+    expect(
+      mergeClientLaunchConfig(base, { allow_revoked_switch: true }).allow_revoked_readonly_query,
+    ).toBe(true);
+    // 四个字段可同时并存
+    const all = mergeClientLaunchConfig(base, {
+      allow_revoked_switch: true,
+      allow_revoked_readonly_query: true,
+      no_launch: true,
+    });
+    expect(all).toEqual({
+      no_launch: true,
+      logout_on_switch: true,
+      relogin_mode: "reclaim_clear",
+      allow_revoked_switch: true,
+      allow_revoked_readonly_query: true,
+    });
+  });
 });

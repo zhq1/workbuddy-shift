@@ -40,6 +40,8 @@ const RENDER_MARGIN = "600px 0px";
 function useProgressiveAccounts(
   orderedAccounts: AccountMeta[],
   ensureCredits: (ids: string[]) => Promise<void>,
+  /** 本地定制「凭据被吊销也能只读查询面板数据」（默认开）：开启时补积分不过滤吊销账号。 */
+  allowRevokedReadonly: boolean,
 ) {
   const [renderLimit, setRenderLimit] = useState(INITIAL_RENDER);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
@@ -55,11 +57,11 @@ function useProgressiveAccounts(
     if (renderLimit <= requestedRenderLimit.current) return;
     const ids = orderedAccounts
       .slice(requestedRenderLimit.current, renderLimit)
-      .filter((account) => !account.needsRelogin)
+      .filter((account) => allowRevokedReadonly || !account.needsRelogin)
       .map((account) => account.id);
     requestedRenderLimit.current = renderLimit;
     if (ids.length > 0) void ensureCredits(ids);
-  }, [renderLimit, orderedAccounts, ensureCredits]);
+  }, [renderLimit, orderedAccounts, ensureCredits, allowRevokedReadonly]);
 
   useEffect(() => {
     if (!hasMore) return;
@@ -149,6 +151,7 @@ export function AccountsGrid({
   const { sentinelRef, renderedAccounts, hasMore } = useProgressiveAccounts(
     orderedAccounts,
     page.ensureCredits,
+    page.allowRevokedReadonly,
   );
 
   // ISS-06：按容器宽度分列（1~3 列）。分列后 DOM 为列优先（D12 已接受，详见 use-column-count）。
@@ -260,6 +263,7 @@ export function AccountsGrid({
                 creditLoading={creditLoadingMap[account.id]}
                 creditUpdatedAt={creditUpdatedAtMap[account.id]}
                 creditPriority={account.id === priorityAccountId}
+                allowRevokedReadonly={page.allowRevokedReadonly}
                 // R9-07：信封账号的 chip 按「有效读取能力」显示，判据是这份全局配置。
                 credentialConfig={credentialConfig.config}
                 keepaliveConfig={keepaliveConfig}

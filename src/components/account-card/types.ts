@@ -47,6 +47,12 @@ export interface AccountCardProps {
   creditLoading?: boolean;
   /** 该账号积分最近一次查询完成时间（时间戳） */
   creditUpdatedAt?: number;
+  /**
+   * 本地定制「凭据被吊销也能只读查询面板数据」（默认开）。
+   * 开启时吊销账号的积分区照常渲染查询结果（保留「需重新登录」提示行）；
+   * 关闭时回到旧行为（吊销账号只显示「需重新登录」）。
+   */
+  allowRevokedReadonly?: boolean;
   creditPriority?: boolean;
   workbuddyActive?: boolean;
   codebuddyCliConfigured?: boolean;

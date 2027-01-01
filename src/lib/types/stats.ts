@@ -123,6 +123,11 @@ export interface ClientLaunchConfig {
    * 可选：旧后端不返回该字段时按 true 处理（与后端默认一致）。
    */
   allow_revoked_switch?: boolean;
+  /**
+   * 凭据被吊销也能只读查询面板数据（积分余额、套餐周期重置、官方请求用量明细），默认 true。
+   * 可选：旧后端不返回该字段时按 true 处理（与后端默认一致）。
+   */
+  allow_revoked_readonly_query?: boolean;
 }
 
 export interface TravelConfig {
