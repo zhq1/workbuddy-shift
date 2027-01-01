@@ -307,3 +307,27 @@
         assert_eq!(state.events.len(), 1, "未知字段不得让整行解析失败");
         assert_eq!(state.events[0].model.as_deref(), Some("hy3"));
     }
+
+    /// 新版结构化限额文案（`RATE_LIMITED` + `retryAfterMs`，无「将在 … 重置」文本）：
+    /// 以 429 请求时刻为基准换算恢复时刻；仍须带合法 requestId 身份段与短文案。
+    #[test]
+    fn parses_structured_retry_after_payload() {
+        let transcript = Path::new("/x/.workbuddy/projects/s.jsonl");
+        let request_at = T0 + 900;
+        let message = format!(
+            "429 {{\"code\":\"RATE_LIMITED\",\"retryAfterMs\":120000}} ({}/{QUOTA_SESSION_ID})",
+            request_id_at(request_at)
+        );
+        let payload = json!({
+            "session_id": "s-structured",
+            "transcript_path": transcript,
+            "hook_event_name": "Stop",
+            "model": "hy4-preview-f",
+            "last_assistant_message": message,
+        })
+        .to_string();
+        let event = parse_quota_line(&payload).expect("结构化 429 应入账");
+        assert_eq!(event.reset_at, request_at + 120_000);
+        assert_eq!(event.request_at, Some(request_at));
+        assert_eq!(event.model.as_deref(), Some("hy4-preview-f"));
+    }

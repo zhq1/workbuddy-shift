@@ -26,7 +26,7 @@ pub(super) const LOG_DIR_NAME: &str = "logs";
 /// 本机实测（release）五个来源全量扫描约 115 ms：CLI 最重（候选 43MB / 7 文件，约 66 ms，
 /// 因为 CLI 的业务日志是完整会话记录）、CN IDE 约 12 ms、WorkBuddy 两档位合计约 7 ms。
 /// 仍远快于前端 60s 轮询间隔，因此**不建**增量索引；未变化的日志按文件复用解析结果
-/// （见 [`super::file_cache`]），避免 5 分钟到期后整份重读 / 重解析。
+/// （见 [`super::file_cache`]），避免 1 分钟到期后整份重读 / 重解析。
 pub(super) const WINDOW_DAYS: usize = 2;
 
 /// 一天的毫秒数（mtime 收窗用）。
@@ -608,9 +608,23 @@ fn sniff_quota_markers(path: &Path, size: u64) -> bool {
 
 /// 字节级粗筛：是否含任一限额文案（与 `scan_file` 同一套标记）。
 fn has_quota_marker(bytes: &[u8]) -> bool {
-    QUOTA_MARKERS
+    // 快速路径：任一标记按原样命中（中文标记没有大小写问题；英文小写形态通常就在文案里）。
+    if QUOTA_MARKERS
         .iter()
         .any(|marker| contains(bytes, marker.as_bytes()))
+    {
+        return true;
+    }
+    // 英文标记大小写不敏感兜底（`Rate limit exceeded` / `TOO MANY REQUESTS` 等）：
+    // 只有快速路径未命中才复制一份小写字节，避免常见路径的额外分配。
+    let lower: Vec<u8> = bytes
+        .iter()
+        .map(u8::to_ascii_lowercase)
+        .collect::<Vec<u8>>();
+    QUOTA_MARKERS
+        .iter()
+        .filter(|marker| marker.is_ascii())
+        .any(|marker| contains(&lower, marker.to_ascii_lowercase().as_bytes()))
 }
 /// 两步去重：① `(事件 id, 重置时刻)` 相同即同一次事件；② 重置时刻相同且发生时刻相差
 /// ≤ `MERGE_WINDOW_MS` 的记录再合并一次（业务日志与 SDK 日志各写一份，IDE 侧一次事件写

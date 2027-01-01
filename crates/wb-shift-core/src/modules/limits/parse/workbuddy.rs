@@ -194,6 +194,126 @@ pub(crate) fn parse_reset_at(line: &str) -> Option<i64> {
     None
 }
 
+/// 兼容新版提示形态的重置时刻解析：文本官方时刻 → ISO8601/RFC3339 → 结构化 `retryAfterMs`。
+///
+/// `base_ms` 是事件发生时刻（日志行时间 / 429 请求时刻），只在结构化相对时长
+/// （`retryAfterMs`）时用作换算基准；文本里自带绝对时刻时仍以原文为准，绝不用基准去猜。
+///
+/// 新版客户端把限额错误做成结构化对象（`{"code":"RATE_LIMITED", "retryAfterMs": 3600000}`，
+/// 与 `rateLimitOfError` 的取值口径一致）：文案可能不再出现「将在 … 重置」，但绝对恢复
+/// 时刻仍可由「请求时刻 + 官方 retryAfterMs」唯一确定，与文本口径同样精确。
+pub(crate) fn parse_reset_at_with_base(line: &str, base_ms: i64) -> Option<i64> {
+    parse_reset_at(line)
+        .or_else(|| parse_iso_reset_at(line))
+        .or_else(|| parse_retry_after_ms(line).map(|ms| base_ms.saturating_add(ms)))
+}
+
+/// 文本里的 ISO8601 时刻：`... resets at 2026-09-14T10:59:21Z` / `+08:00`。
+fn parse_iso_reset_at(line: &str) -> Option<i64> {
+    for marker in RESET_MARKERS {
+        let Some(index) = line.find(marker) else {
+            continue;
+        };
+        let rest = line[index + marker.len()..].trim_start();
+        let token: String = rest
+            .chars()
+            .take_while(|c| !c.is_whitespace() && *c != ',' && *c != '}' && *c != ')')
+            .collect();
+        if let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(
+            token.trim_matches(|c| c == '"' || c == '.' || c == ';'),
+        ) {
+            return Some(parsed.timestamp_millis());
+        }
+    }
+    None
+}
+
+/// 结构化相对时长字段 `retryAfterMs`（JSON `"retryAfterMs": 3600000` / 日志 `retryAfterMs=3600000`）。
+///
+/// 只认毫秒字段（官方客户端错误对象里的字段名）；值必须是非负有限数，且不超过 30 天
+/// （超过按异常处理，不拿它去算一个荒唐的恢复时刻）。取不到或形态不合法返回 None。
+fn parse_retry_after_ms(line: &str) -> Option<i64> {
+    const KEYS: [&str; 2] = ["retryAfterMs", "retry_after_ms"];
+    const MAX_MS: i64 = 30 * 24 * 3600 * 1000;
+    let lower = line.to_ascii_lowercase();
+    for key in KEYS {
+        let needle = key.to_ascii_lowercase();
+        let mut search = 0;
+        while let Some(offset) = lower[search..].find(&needle) {
+            let index = search + offset;
+            search = index + needle.len();
+            // 键的左侧必须是字段边界（引号、空白、`{`、`,`)：避免 `xretryAfterMs` 误命中。
+            if index > 0 {
+                let prev = line.as_bytes()[index - 1];
+                if prev.is_ascii_alphanumeric() || prev == b'_' {
+                    continue;
+                }
+            }
+            let recased = &line[index + key.len()..];
+            let rest = recased.trim_start();
+            // JSON 键尾引号 / 直接分隔符都接受：`"retryAfterMs": 123` 与 `retryAfterMs=123`。
+            let rest = rest.strip_prefix('"').unwrap_or(rest).trim_start();
+            let Some(rest) = rest.strip_prefix(':').or_else(|| rest.strip_prefix('=')) else {
+                continue;
+            };
+            let rest = rest.trim_start();
+            let digits: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            let Ok(value) = digits.parse::<f64>() else {
+                continue;
+            };
+            if !value.is_finite() || value < 0.0 {
+                continue;
+            }
+            let ms = value.round() as i64;
+            if ms > MAX_MS {
+                continue;
+            }
+            return Some(ms);
+        }
+    }
+    None
+}
+
+/// 一行文本最小命中的限额标记位置（字节索引）。
+///
+/// ASCII 标记大小写不敏感（`Rate limit exceeded` / `RATE_LIMITED` 均命中）；中文标记按原样。
+/// 返回最早出现的位置（与旧实现 `message.find(marker)` 的字节口径一致，调用方用它做
+/// 「限额句子是否在消息开头」的结构性校验）。
+pub(crate) fn quota_marker_index(line: &str) -> Option<usize> {
+    let lower = line.to_ascii_lowercase();
+    QUOTA_MARKERS
+        .iter()
+        .filter_map(|marker| {
+            if marker.is_ascii() {
+                lower.find(marker.to_ascii_lowercase().as_str())
+            } else {
+                line.find(marker)
+            }
+        })
+        .min()
+}
+
+/// 一行文本是否出现任一限额标记（粗筛与逐行解析共用，英文不区分大小写）。
+pub(crate) fn is_quota_line(line: &str) -> bool {
+    quota_marker_index(line).is_some()
+}
+
+/// 限额行自身携带的模型：`"modelId":"…"` / `"model":"…"` / `modelId=…` / `model=…`。
+///
+/// 只在归因链（requestId→model、会话最近模型、分类器兜底）都拿不到时使用；
+/// 未知哨兵与非字段边界值一律不采纳（不猜）。
+pub(crate) fn direct_model_from_line(line: &str) -> Option<String> {
+    json_field(line, "modelId")
+        .or_else(|| json_field(line, "model"))
+        .or_else(|| field_model(line, "modelId="))
+        .or_else(|| field_model(line, "model="))
+        .filter(|model| known_model(model))
+        .map(|model| model.trim().to_string())
+}
+
 /// 取前缀里的 `YYYY-MM-DD HH:MM:SS`。
 pub(crate) fn parse_datetime_prefix(text: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(text.get(..19)?, "%Y-%m-%d %H:%M:%S").ok()

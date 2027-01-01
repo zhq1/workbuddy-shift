@@ -116,7 +116,7 @@ export function clearDeletedTokenHistory(): Promise<TokenHistoryClearResult> {
  * 模型限额台账：一次返回**全部账号**当前受限的模型与官方恢复时刻。
  *
  * 不传档位：扫描本身就是全局的（两档位各扫一遍）。后端把 hook 信号与日志扫描
- * 合并后返回，日志扫描按 5 分钟节流（`scannedAt` 是最近一次真实扫描时刻）。
+ * 合并后返回，日志扫描按 1 分钟节流（`scannedAt` 是最近一次真实扫描时刻）。
  */
 export function getRateLimits(): Promise<RateLimitsPayload> {
   return call("get_rate_limits");

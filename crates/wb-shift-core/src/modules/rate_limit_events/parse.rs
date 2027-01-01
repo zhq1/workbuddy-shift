@@ -109,10 +109,7 @@ pub(super) fn parse_quota_line(line: &str) -> Option<QuotaEvent> {
     let payload: HookPayload = serde_json::from_str(line.trim()).ok()?;
     // 限额文案在 `last_assistant_message` 里；`FinalStop` 等没有该字段的事件行直接忽略。
     let message = payload.last_assistant_message.as_deref()?;
-    let marker_index = limits::QUOTA_MARKERS
-        .iter()
-        .filter_map(|marker| message.find(marker))
-        .min()?;
+    let marker_index = limits::quota_marker_index(message)?;
     // ---- 结构性闸门（ISS-12）----
     // 只靠「文案里出现限额句子 + 能解析出恢复时刻」会把**引用**也当成真实 429：
     // issue 正文、评审意见、甚至本工具自己的分析回复里都会出现这句原文，结果是界面上
@@ -129,7 +126,8 @@ pub(super) fn parse_quota_line(line: &str) -> Option<QuotaEvent> {
     }
     let request_at = request_time_of(message)?;
     // 取不到官方恢复时刻就不是可入账的限额事件（不猜时间）。
-    let reset_at = limits::parse_reset_at(message)?;
+    // 兼容新版结构化错误（`retryAfterMs`）：以 429 请求时刻为基准换算。
+    let reset_at = limits::parse_reset_at_with_base(message, request_at)?;
     // 模型直接采用**本次 payload** 的字段：它是 429 当轮客户端侧选定的模型，
     // 与失败请求同轮（不读 transcript 全文猜模型 —— 延迟消费时那段文本已经属于
     // 之后的轮次，会给出别的模型，2026-09-19 实证假 chip）。

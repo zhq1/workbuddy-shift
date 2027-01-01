@@ -25,9 +25,12 @@ use super::ledger::SCAN_CACHE;
 use super::ledger::SCAN_MIN_INTERVAL_MS;
 use super::parse::ide_conversation_id;
 use super::parse::ide_json_model;
+use super::parse::is_quota_line;
 use super::parse::json_field;
 use super::parse::line_timestamp;
 use super::parse::parse_reset_at;
+use super::parse::parse_reset_at_with_base;
+use super::parse::quota_marker_index;
 use super::parse::request_pair;
 use super::parse::scan_text;
 use super::parse::scan_text_scoped;
@@ -501,6 +504,115 @@ fn parses_chinese_and_english_reset_times() {
     );
 }
 
+/// 文件粗筛（`has_quota_marker`）同样要覆盖大小写变体：扫描入口先用字节过滤收窗，
+/// 过滤漏了的话逐行解析再全也没用（`Too Many Requests` 不在原始小写标记里）。
+#[test]
+fn scan_byte_filter_accepts_mixed_case_english_marker() {
+    let root = temp_dir("limits-mixed-case");
+    let day = root.join("2027-01-01");
+    std::fs::create_dir_all(&day).expect("建日期目录");
+    let line = format!(
+        "[1/1/2027, 9:00:00 AM.000] [Error] [Error: 429 Too Many Requests, 将在 2026-09-17 17:59:27 UTC+8 重置 ({CN_REQUEST}/{CN_SESSION})]"
+    );
+    std::fs::write(day.join("workspace__abc.log"), format!("{line}\n")).expect("写日志");
+    let events = collect_events(&root, LogFormat::WorkBuddy, AuthMarker::None);
+    assert_eq!(events.len(), 1, "混合大小写英文 429 应被粗筛放行并解析");
+    assert_eq!(events[0].reset_at, CN_RESET_AT);
+}
+
+/// 新版提示形态兜底（#155）：措辞变体（英文大小写不敏感）与结构化 `retryAfterMs` 都能进入候选；
+/// 能否入账仍由「能解析出官方恢复时刻」决定（宁缺勿猜）。
+#[test]
+fn new_quota_wording_variants_are_recognized() {
+    for text in [
+        "429 请求过于频繁，请稍后重试",
+        "429 请求频率受限",
+        "429 Too Many Requests",
+        "RATE LIMIT EXCEEDED",
+        "{\"code\":\"RATE_LIMITED\",\"retryAfterMs\":120000}",
+        "{\"retry_after_ms\": 5000}",
+    ] {
+        assert!(is_quota_line(text), "应识别：{text}");
+        assert!(quota_marker_index(text).is_some(), "应返回位置：{text}");
+    }
+    for text in ["429 正常回复", "已完成。", "", "rate limiting is fine"] {
+        assert!(!is_quota_line(text), "不得误判：{text}");
+    }
+    // 原有两个标记的索引位置保持不变（其它调用方按索引引用）。
+    assert!(cn_quota().contains(QUOTA_MARKERS[0]));
+    assert!(en_quota().contains(QUOTA_MARKERS[1]));
+}
+
+/// 重置时刻：结构化 `retryAfterMs` 以事件发生时刻为基准；ISO8601 直接取绝对时刻；
+/// 文本里的绝对时刻优先（不受 base 影响）；非法/异常值一律不猜。
+#[test]
+fn reset_time_understands_structured_retry_after_and_iso() {
+    let base = 1_789_000_000_000_i64;
+    assert_eq!(
+        parse_reset_at_with_base("{\"code\":\"RATE_LIMITED\",\"retryAfterMs\":3600000}", base),
+        Some(base + 3_600_000)
+    );
+    assert_eq!(
+        parse_reset_at_with_base("retryAfterMs=1500", base),
+        Some(base + 1_500)
+    );
+    assert_eq!(
+        parse_reset_at_with_base("{\"retry_after_ms\": 0}", base),
+        Some(base),
+        "0 毫秒是合法边界"
+    );
+    assert_eq!(
+        parse_reset_at_with_base("429 Rate limit exceeded, resets at 2026-09-14T02:59:21Z", 0),
+        Some(EN_RESET_AT)
+    );
+    assert_eq!(
+        parse_reset_at_with_base(&cn_quota(), base),
+        Some(CN_RESET_AT),
+        "文本绝对时刻优先于 base"
+    );
+    for bad in [
+        "{\"retryAfterMs\": -1}",
+        "{\"retryAfterMs\": \"soon\"}",
+        "retryAfterMs=999999999999",
+        "retryAfterMs=null",
+        "xretryAfterMs=1200",
+        "429 没有恢复时刻",
+    ] {
+        assert_eq!(parse_reset_at_with_base(bad, base), None, "不得猜：{bad}");
+    }
+}
+
+/// 结构化 429 行（新形态）也能作为一条事件入账，并从行内模型字段补回归属；无恢复时刻不入账。
+#[test]
+fn structured_rate_limit_line_is_scanned_with_model_from_line() {
+    let body = format!(
+        "[Error: 429 {{\"code\":\"RATE_LIMITED\",\"retryAfterMs\":60000,\"modelId\":\"hy4-preview-f\"}} (34fccb8a1ed74da39dea5481eba85b46/{CN_SESSION})]"
+    );
+    let line = business_line("9/19/2026, 1:49:50 PM.000", &body);
+    let hits = scan_text(&line, LogFormat::WorkBuddy, AuthMarker::None);
+    assert_eq!(
+        hits.len(),
+        1,
+        "结构化 429 行应入账（实际 {} 条）",
+        hits.len()
+    );
+    let hit = &hits[0];
+    assert_eq!(hit.session_id.as_deref(), Some(CN_SESSION));
+    assert_eq!(
+        hit.model.as_deref(),
+        Some("hy4-preview-f"),
+        "行内 modelId 兜底"
+    );
+    assert_eq!(hit.reset_at, hit.occurred_at + 60_000);
+
+    // 只有新措辞、无恢复时刻 → 不猜、不入账。
+    let no_time = business_line(
+        "9/19/2026, 1:49:50 PM.000",
+        &format!("[Error: 429 请求过于频繁 (34fccb8a1ed74da39dea5481eba85b46/{CN_SESSION})]"),
+    );
+    assert!(scan_text(&no_time, LogFormat::WorkBuddy, AuthMarker::None).is_empty());
+}
+
 #[test]
 fn parses_utc_offsets_the_official_text_may_use() {
     let at = |offset: &str| {
@@ -953,7 +1065,7 @@ fn payload_keeps_the_latest_reset_time_per_account_and_model() {
     assert_eq!(limited[0]["hitCount"], 2);
 }
 
-/// 扫描结果缓存 5 分钟：缓存期间到达 resetAt 的条目必须立即消失。
+/// 扫描结果缓存一个周期：缓存期间到达 resetAt 的条目必须立即消失。
 ///
 /// 过滤若继续用 `scannedAt`，已解锁的模型会在下一次扫描前一直挂在台账里；hook 通路
 /// 按当前时刻清理，两条通路口径不一致。
@@ -1696,7 +1808,7 @@ fn existing_state_file_without_covering_entry_drops_the_event() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// 扫描范围是位图：缓存命中要求「缓存范围 ⊇ 请求范围」，且受 5 分钟节流约束。
+/// 扫描范围是位图：缓存命中要求「缓存范围 ⊇ 请求范围」，且受扫描节流约束。
 #[test]
 fn scan_scope_and_cache_require_a_superset() {
     let mut cli = ScanScope::NONE;

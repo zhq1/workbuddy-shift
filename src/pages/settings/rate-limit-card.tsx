@@ -12,12 +12,14 @@ import type {
 } from "@/lib/types";
 
 import { RestoreDefaultsRow, stripDefaults } from "./restore-defaults";
+import { formatRateLimitTimestamp, hookInstallPlan } from "./rate-limit-status";
 import { SettingsFieldRow, SettingsGroup } from "./rows";
 
 /** 限额监听：总开关 + hook 接入状态（CLI / WorkBuddy 实时上报，桌面 IDE 与 VS Code 插件走日志扫描）。 */
 export function RateLimitCard() {
   const [config, setConfig] = useState<RateLimitConfig | null>(null);
   const [status, setStatus] = useState<RateLimitHookStatus | null>(null);
+  const [scannedAt, setScannedAt] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -30,6 +32,16 @@ export function RateLimitCard() {
       })
       .catch((e) => {
         if (!cancelled) toast.error("限额监听配置加载失败", { description: api.asError(e) });
+      });
+    // 最近一次日志扫描时刻：与 hook 的「最近上报」并列展示，便于判断「没显示限流标记」
+    // 是还没扫到（等一个周期）还是真的没有记录。失败静默：只是可观测信息，不挡设置页。
+    void api
+      .getRateLimits()
+      .then((payload) => {
+        if (!cancelled) setScannedAt(payload.scannedAt);
+      })
+      .catch(() => {
+        /* 扫描时刻读不到就不显示，不影响其它设置项 */
       });
     return () => {
       cancelled = true;
@@ -167,6 +179,11 @@ export function RateLimitCard() {
   const probe = status?.vscodeExt;
   const existingTargets = status?.targets.filter((target) => target.exists) ?? [];
   const installedCount = existingTargets.filter((target) => target.installed).length;
+  const plan = hookInstallPlan(status);
+  const missingNote =
+    plan.missingLabels.length > 0 && status?.installed
+      ? `；还差 ${plan.missingLabels.length} 个未接入（点「补齐接入」可补上，已接入的不受影响）`
+      : "";
   // IDE 的限额只有日志一条来源：扫描开关关闭时文案不能再说「仍按日志扫描」。
   const ideNote =
     config?.scanIdeLogs === false
@@ -176,10 +193,10 @@ export function RateLimitCard() {
     ? existingTargets.length === 0
       ? `未检测到 CodeBuddy CLI / WorkBuddy 客户端：没有可接入的配置（${ideNote}）`
       : status.installed
-        ? `${installedCount} / ${existingTargets.length} 个已安装客户端已接入：429 当轮实时上报（秒级）；${ideNote}`
+        ? `${installedCount} / ${existingTargets.length} 个已安装客户端已接入：429 当轮实时上报（秒级）；${ideNote}${missingNote}`
         : config?.hookOptOut
           ? "已卸载：不会再自动接入，限额改由日志扫描发现；点「接入 hook」可恢复实时上报"
-          : "未接入：限额仅靠定期扫描日志发现（最多滞后数分钟）"
+          : "未接入：限额仅靠定期扫描日志发现（约 1 分钟一个周期）"
     : "加载中…";
 
   return (
@@ -235,26 +252,30 @@ export function RateLimitCard() {
           description={hookDescription}
           operational
         >
-          {status?.installed ? (
-            <Button
-              id="rl-hook"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void onUninstall()}
-            >
-              {busy ? <Loader2 className="animate-spin" /> : null}卸载 hook
-            </Button>
-          ) : (
-            <Button
-              id="rl-hook"
-              size="sm"
-              disabled={busy || !status || existingTargets.length === 0}
-              onClick={() => void onInstall()}
-            >
-              {busy ? <Loader2 className="animate-spin" /> : null}接入 hook
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {plan.showInstall ? (
+              <Button
+                id="rl-hook"
+                size="sm"
+                disabled={busy || !status || !plan.hasTargets}
+                onClick={() => void onInstall()}
+              >
+                {busy ? <Loader2 className="animate-spin" /> : null}
+                {plan.installLabel}
+              </Button>
+            ) : null}
+            {plan.showUninstall ? (
+              <Button
+                id="rl-hook-uninstall"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void onUninstall()}
+              >
+                {busy ? <Loader2 className="animate-spin" /> : null}卸载 hook
+              </Button>
+            ) : null}
+          </div>
         </SettingsFieldRow>
 
         <div className="px-4 py-1 sm:px-5">
@@ -265,6 +286,29 @@ export function RateLimitCard() {
           />
         </div>
 
+        <div className="border-t border-border/50 px-4 py-2 text-xs leading-5 text-muted-foreground sm:px-5">
+          <p>
+            最近 hook 上报：
+            <span className="text-foreground">
+              {status
+                ? status.lastEventAt
+                  ? formatRateLimitTimestamp(status.lastEventAt)
+                  : "暂无（只有触发限额时才会上报）"
+                : "加载中…"}
+            </span>
+            <span className="mx-2 text-border">|</span>
+            最近日志扫描：
+            <span className="text-foreground">
+              {scannedAt ? formatRateLimitTimestamp(scannedAt) : "尚未扫描"}
+            </span>
+          </p>
+          <p className="mt-1">
+            hook 上报在触发 429 当轮即时入账；CodeBuddy 桌面 IDE 与 VS Code 插件没有实时通道，由日志扫描按
+            <span className="text-foreground"> 约 1 分钟 </span>
+            的周期发现新记录。
+          </p>
+        </div>
+
         {/*
           VS Code 插件的限额走**日志来源**：插件宿主的 429 记录落在 `exthost/<插件>/` 下，
           两个桌面 IDE 的目录里没有，因此单独作为一路日志来源扫描。
@@ -273,7 +317,7 @@ export function RateLimitCard() {
         <div className="border-t border-border/50 px-4 py-3 text-xs leading-5 text-muted-foreground sm:px-5">
           <p className="font-medium text-foreground">VS Code 插件：本地日志识别</p>
           <p className="mt-1">
-            VS Code 插件的限额记录写入扩展日志。工具只读该日志，命中后在账号卡显示对应模型与官方恢复时间，不修改插件配置。日志按 5 分钟周期扫描，新记录通常在一个周期内出现；没有记录时不显示标记。
+            VS Code 插件的限额记录写入扩展日志。工具只读该日志，命中后在账号卡显示对应模型与官方恢复时间，不修改插件配置。日志按约 1 分钟周期扫描，新记录通常在一个周期内出现；没有记录时不显示标记。
           </p>
           {probe ? (
             /*

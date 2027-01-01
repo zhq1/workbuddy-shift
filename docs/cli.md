@@ -79,7 +79,7 @@ workbuddy-shift switch <id> --dry-run # 预览切号会影响哪些 CLI 进程�
 
 - **`limits: []` 表示「没有观察到限额」，不是「模型可用」。** 没有记录时 AI 必须按
   `unknown` 处理，不能推定模型可用。
-- `scannedAt` 是最近一次真实扫描的时刻（台账 5 分钟节流）；`windowDays` 是日志观察窗口。
+- `scannedAt` 是最近一次真实扫描的时刻（台账 1 分钟节流）；`windowDays` 是日志观察窗口。
   `scannedAt` 缺失或明显过期时同样按 `unknown` 处理。
 - 来源 `source` 取值：`workbuddy-cn` / `workbuddy-ai` / `codebuddy-cli` /
   `codebuddy-ide` / `codebuddy-cn-ide` / `vscode-ext`。

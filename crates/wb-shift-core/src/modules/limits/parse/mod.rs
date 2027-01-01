@@ -34,13 +34,24 @@ const IDE_TS_FORMAT: &str = "%Y-%m-%d %H:%M:%S%.3f";
 
 const IDE_TS_LEN: usize = 23;
 
-/// 限额文案标记（粗筛与逐行解析共用）：中文（国内版）与英文（国际版）。
-///
-/// 同时是 hook 通路（`rate_limit_events.rs`）识别限额 payload 的唯一判据。
-pub(crate) const QUOTA_MARKERS: [&str; 2] = ["超出频率限制", "usage exceeds frequency limit"];
+/// 限额文案标记（粗筛、逐行解析与 hook 通路共用）：0/1 位是原始文案（测试按索引引用），
+/// 后续项是措辞变体与结构化 `retryAfterMs`。命中只是候选，入账仍要过「结构完整 +
+/// 能解析出恢复时刻」两道闸门。
+pub(crate) const QUOTA_MARKERS: [&str; 10] = [
+    "超出频率限制",
+    "usage exceeds frequency limit",
+    "使用频率限制",
+    "请求过于频繁",
+    "请求频率受限",
+    "频率受限",
+    "rate limit exceeded",
+    "too many requests",
+    "retryAfterMs",
+    "retry_after_ms",
+];
 
-/// 官方重置时刻的句式标记：`将在 <时间> UTC+8 重置` / `will reset at <时间> UTC+8`。
-const RESET_MARKERS: [&str; 2] = ["将在 ", "will reset at "];
+/// 官方重置时刻的句式标记（中文 `将在 … 重置` / 英文 `will reset at …`、`resets at …`）。
+const RESET_MARKERS: [&str; 4] = ["将在 ", "will reset at ", "resets at ", "reset at "];
 
 /// 更可靠的分类行标记：`[ACP Agent] refusal classified: …, category=quota`。
 const CLASSIFIER_MARKER: &str = "refusal classified";
@@ -252,7 +263,7 @@ pub(super) fn scan_text_scoped(
                 }
             }
         }
-        if !QUOTA_MARKERS.iter().any(|marker| line.contains(marker)) {
+        if !is_quota_line(line) {
             continue;
         }
         // `Agent execution failed` 的响应头里有本次请求的账号 uid，是鉴权行缺失时的同级
@@ -261,11 +272,12 @@ pub(super) fn scan_text_scoped(
         if auth != AuthMarker::None && current_uid.is_none() {
             current_uid = json_field(line, "x-user-id").map(str::to_string);
         }
-        let Some(reset_at) = parse_reset_at(line) else {
-            continue;
-        };
         // 没有发生时刻就无法参与去重：宁可丢这一行，也不猜一个时间。
         let Some(occurred_at) = line_timestamp(line, format) else {
+            continue;
+        };
+        // 先按文本里的官方时刻解析；没有时继续认结构化 `retryAfterMs`（以发生时刻为基准）。
+        let Some(reset_at) = parse_reset_at_with_base(line, occurred_at) else {
             continue;
         };
         let (session_id, model) = match format {
@@ -283,6 +295,9 @@ pub(super) fn scan_text_scoped(
                 ide_attribution(line, &conversation_models, auth_error_model.as_deref())
             }
         };
+        // 归因链（会话模型 / requestId→model / 分类器）都拿不到时，再认限额行自身携带的
+        // 模型字段（`modelId=` / `"model":"…"`）——新版结构化报错行里模型与错误码常在同一行。
+        let model = model.or_else(|| direct_model_from_line(line));
         // WorkBuddy 两档位的限额行必须有事件身份（行尾 `(requestId/sessionId)` 或 `sessionId=`）：
         // 它们的会话日志会把任意文本原样回显进文件（诊断命令、工具输出），无身份的行只能落到
         // 分类器兜底上 —— 账号/模型都会错归（2026-09-18 glm 假 chip 实证）。宁可少显示。
@@ -467,7 +482,9 @@ fn bracket_tag_after<'a>(line: &'a str, tag: &str) -> Option<&'a str> {
 mod ide_cli;
 mod workbuddy;
 
+#[cfg(test)]
 pub(crate) use workbuddy::parse_reset_at;
+pub(crate) use workbuddy::parse_reset_at_with_base;
 
 // 测试通过 `use super::*` 复用这些重导出；lib 目标下它们看起来未被使用。
 #[allow(unused_imports)]
@@ -475,9 +492,9 @@ pub(crate) use ide_cli::{
     ide_attribution, ide_conversation_id, ide_json_model, ide_model_id, ide_session_id,
     is_ide_session_id,
 };
-// 测试通过 `use super::*` 复用这些重导出；lib 目标下它们看起来未被使用。
 #[allow(unused_imports)]
 pub(crate) use workbuddy::{
-    auth_uid, is_transport_line, line_timestamp, parse_datetime_prefix, parse_utc_offset,
-    request_pair, session_from_file_name, split_logger_tags, workbuddy_attribution,
+    auth_uid, direct_model_from_line, is_quota_line, is_transport_line, line_timestamp,
+    parse_datetime_prefix, parse_utc_offset, quota_marker_index, request_pair,
+    session_from_file_name, split_logger_tags, workbuddy_attribution,
 };
