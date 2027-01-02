@@ -127,6 +127,7 @@ export function AccountsGrid({
     rateLimitEnabled,
     rateLimitMap,
     rateLimitBorrowedMap,
+    modelQuotaMap,
     creditMap,
     creditLoadingMap,
     creditUpdatedAtMap,
@@ -259,6 +260,7 @@ export function AccountsGrid({
                 travelStatus={autoTravelEnabled ? travelMap[account.id] : undefined}
                 rateLimits={rateLimitEnabled ? rateLimitMap[account.id] : undefined}
                 rateLimitBorrowed={rateLimitEnabled ? rateLimitBorrowedMap[account.id] : undefined}
+                modelQuota={modelQuotaMap[account.id]}
                 credit={creditMap[account.id]}
                 creditLoading={creditLoadingMap[account.id]}
                 creditUpdatedAt={creditUpdatedAtMap[account.id]}

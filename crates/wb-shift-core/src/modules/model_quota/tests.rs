@@ -87,8 +87,26 @@ fn normalize_entry_maps_percent_status_and_seconds_reset() {
         "model": "hy4.1-flash", "status": "normal", "percent": 100, "reset_at": 0
     }))
     .expect("full");
-    assert_eq!(full["limited"], true, "normal 但用满 100% 也按受限");
+    assert_eq!(
+        full["limited"], true,
+        "剩余 0%（normal 但用满 100%）才算用完"
+    );
     assert!(full["resetAt"].is_null(), "reset_at=0 表示没有窗口");
+
+    // 只按剩余 0% 判定：normal 且 0% 已用 → 剩余 100%、不算用完。
+    let unused = normalize_entry(&json!({
+        "model": "hy4.1-flash", "status": "normal", "percent": 0, "reset_at": 0
+    }))
+    .expect("unused");
+    assert_eq!(unused["remainingPercent"], 100);
+    assert_eq!(unused["limited"], false);
+    // 非 normal 状态（exhausted / pending_auth / authorized）统一折算为剩余 0%，才算用完。
+    let exhausted = normalize_entry(&json!({
+        "model": "m", "status": "exhausted", "percent": 50, "reset_at": 0
+    }))
+    .expect("exhausted");
+    assert_eq!(exhausted["remainingPercent"], 0);
+    assert_eq!(exhausted["limited"], true);
 
     // 未知状态归一为 normal；非数字/缺失字段回退默认值；缺 model 丢弃。
     let unknown = normalize_entry(&json!({"model": "m", "status": "weird"})).expect("unknown");

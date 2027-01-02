@@ -591,7 +591,11 @@ function rateLimitInfo(
   if (active.length === 0 && !activeBorrowed) return null;
   const lines = active.map((limit) => {
     const source = sourceLabelOf(limit.source);
-    return `${limit.model ?? "未知模型"} · ${formatRateLimitRemaining(limit.resetAt, now)}（${formatRateLimitClock(limit.resetAt, now)}）${source ? ` · 来自${source}` : ""}`;
+    const percent =
+      typeof limit.remainingPercent === "number"
+        ? ` · 剩余 ${limit.remainingPercent}%`
+        : "";
+    return `${limit.model ?? "未知模型"}${percent} · ${formatRateLimitRemaining(limit.resetAt, now)}（${formatRateLimitClock(limit.resetAt, now)}）${source ? ` · 来自${source}` : ""}`;
   });
   if (activeBorrowed) {
     const clock = formatRateLimitClock(activeBorrowed.resetAt, now);

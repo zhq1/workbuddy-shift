@@ -147,13 +147,13 @@ export function useAccountsPage() {
     visibleAccounts,
     travelAvailable,
   });
-  // 官方模型免费额度进度只读查询：只查可见的「需重新登录」账号（refresh token 被吊销也能查，
-  // access token 仍有效），补上本地日志没有 429 时的模型恢复时间。
+  // 官方模型免费额度进度只读查询：全部可见账号（refresh token 被吊销也能查，access token
+  // 仍有效），小消耗分片轮询；返回的 modelQuotaMap 同时用于卡片百分比展示。
   const quotaAccountIds = useMemo(
-    () => visibleAccounts.filter((account) => account.needsRelogin).map((account) => account.id).sort(),
+    () => visibleAccounts.map((account) => account.id).sort(),
     [visibleAccounts],
   );
-  const { rateLimitMap, rateLimitBorrowedMap, rateLimitEnabled } =
+  const { rateLimitMap, rateLimitBorrowedMap, rateLimitEnabled, modelQuotaMap } =
     useRateLimitSignals(quotaAccountIds);
   const {
     codebuddyCli,
@@ -633,6 +633,7 @@ export function useAccountsPage() {
     rateLimitMap,
     rateLimitBorrowedMap,
     rateLimitEnabled,
+    modelQuotaMap,
     clientStatus: { codebuddyCli, codebuddyCnIde, vscodeExt, jetbrains },
     codebuddyCli,
     codebuddyCnIde,

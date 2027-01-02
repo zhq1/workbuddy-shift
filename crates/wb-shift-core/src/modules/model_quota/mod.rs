@@ -31,12 +31,16 @@ pub const PROGRESS_PATH: &str = "/v2/chat/rate-limit/progress";
 /// 单次请求最多模型数（接口约束：1–20）。
 const BATCH_SIZE: usize = 20;
 
-/// 单账号成功结果缓存时长；失败结果只短暂缓存，避免每轮界面刷新都重打失败账号。
-const CACHE_TTL_OK_MS: i64 = 90_000;
-const CACHE_TTL_ERR_MS: i64 = 15_000;
+/// 单账号成功结果缓存时长（与前端 2 分钟刷新一次对齐：每账号约 2 分钟 1 次官方请求）；
+/// 失败结果只短暂缓存，避免每轮界面刷新都重打失败账号。
+const CACHE_TTL_OK_MS: i64 = 120_000;
+const CACHE_TTL_ERR_MS: i64 = 20_000;
 
-/// 单次调用最多查询的账号数（守门；正常界面只传可见的需重登账号）。
+/// 单次调用最多查询的账号数（前端按 20 个一批分片调用）。
 const MAX_ACCOUNTS_PER_CALL: usize = 20;
+
+/// 单次调用内并发查询官方接口的账号数上限（小并发：缩短等待，又不给官方接口压力）。
+const FETCH_CONCURRENCY: usize = 4;
 
 /// 内置候选模型（客户端缓存读不到时的回退；接口会忽略未开通免费额度的 ID）。
 const STATIC_MODELS: &[&str] = &[
@@ -184,8 +188,8 @@ fn normalize_entry(raw: &Value) -> Option<Value> {
     } else {
         0
     };
-    // 「受限」：免费额度用尽 / 待授权 / 已转积分计费，或正常态但已用满 100%。
-    let limited = status != "normal" || percent >= 100;
+    // 「用完」只按剩余 0% 判定（用户口径）：剩余 >0（如已用 70% 剩 30%）不算用完。
+    let limited = remaining_percent <= 0;
     Some(json!({
         "model": model,
         "status": status,
@@ -319,27 +323,39 @@ fn cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 查询指定账号的模型额度进度（带 90s 成功缓存 / 15s 失败缓存）。
+/// 查询指定账号的模型额度进度（带 120s 成功缓存 / 20s 失败缓存，最多 4 并发）。
 ///
 /// 返回形状：`{ "accounts": [ { "accountId", "ok": true, "fetchedAt", "models": [...] } |
 /// { "accountId", "ok": false, "error": "…" } ] }`。只读、不刷新凭据、不自动授权。
+/// 入参顺序保持不变；空/重复 id 会被忽略。
 pub async fn get_model_quota_progress(account_ids: &[String]) -> Value {
     let accounts = account::load_accounts();
     let now = now_ms();
-    let mut results: Vec<Value> = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
     let mut seen = BTreeSet::new();
     for id in account_ids
         .iter()
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
-        .filter(|s| seen.insert(s.to_string()))
-        .take(MAX_ACCOUNTS_PER_CALL)
     {
+        if seen.insert(id.to_string()) {
+            ids.push(id.to_string());
+        }
+        if ids.len() >= MAX_ACCOUNTS_PER_CALL {
+            break;
+        }
+    }
+    let mut results: HashMap<String, Value> = HashMap::new();
+    let mut to_fetch: Vec<(String, Value)> = Vec::new();
+    for id in &ids {
         let Some(acc) = accounts
             .iter()
-            .find(|a| a.get("id").and_then(Value::as_str) == Some(id))
+            .find(|a| a.get("id").and_then(Value::as_str) == Some(id.as_str()))
         else {
-            results.push(json!({ "accountId": id, "ok": false, "error": "账号不存在" }));
+            results.insert(
+                id.clone(),
+                json!({ "accountId": id, "ok": false, "error": "账号不存在" }),
+            );
             continue;
         };
         // 可重建缓存：中毒时取回旧值继续（下一次请求会整体刷新）；见 locks 模块约定。
@@ -351,55 +367,96 @@ pub async fn get_model_quota_progress(account_ids: &[String]) -> Value {
                 } else {
                     CACHE_TTL_ERR_MS
                 };
-                (now - entry.at < ttl)
-                    .then(|| (entry.ok, entry.models.clone(), entry.error.clone()))
+                (now - entry.at < ttl).then(|| {
+                    build_result(
+                        id,
+                        entry.ok,
+                        entry.at,
+                        entry.models.clone(),
+                        entry.error.clone(),
+                    )
+                })
             })
         };
-        let (ok, models, error) = if let Some(hit) = cached {
-            hit
+        if let Some(hit) = cached {
+            results.insert(id.clone(), hit);
         } else {
-            match fetch_account_progress(acc).await {
-                Ok(models) => {
-                    let guard_models = models.clone();
-                    let mut guard = crate::modules::locks::recover(cache());
-                    guard.insert(
-                        id.to_string(),
-                        CacheEntry {
-                            at: now,
-                            ok: true,
-                            models: guard_models,
-                            error: String::new(),
-                        },
-                    );
-                    (true, models, String::new())
-                }
-                Err(error) => {
-                    let mut guard = crate::modules::locks::recover(cache());
-                    guard.insert(
-                        id.to_string(),
-                        CacheEntry {
-                            at: now,
-                            ok: false,
-                            models: Vec::new(),
-                            error: error.clone(),
-                        },
-                    );
-                    (false, Vec::new(), error)
-                }
-            }
-        };
-        if ok {
-            results.push(json!({
-                "accountId": id,
-                "ok": true,
-                "fetchedAt": now,
-                "models": models,
-            }));
-        } else {
-            results.push(json!({ "accountId": id, "ok": false, "error": error }));
+            to_fetch.push((id.clone(), acc.clone()));
         }
     }
-    json!({ "accounts": results })
+
+    for chunk in to_fetch.chunks(FETCH_CONCURRENCY) {
+        let mut set = tokio::task::JoinSet::new();
+        for (id, acc) in chunk.iter().cloned() {
+            set.spawn(async move {
+                let fetched = fetch_account_progress(&acc).await;
+                (id, fetched)
+            });
+        }
+        while let Some(joined) = set.join_next().await {
+            match joined {
+                Ok((id, Ok(models))) => {
+                    {
+                        let mut guard = crate::modules::locks::recover(cache());
+                        guard.insert(
+                            id.clone(),
+                            CacheEntry {
+                                at: now,
+                                ok: true,
+                                models: models.clone(),
+                                error: String::new(),
+                            },
+                        );
+                    }
+                    results.insert(
+                        id.clone(),
+                        build_result(&id, true, now, models, String::new()),
+                    );
+                }
+                Ok((id, Err(error))) => {
+                    {
+                        let mut guard = crate::modules::locks::recover(cache());
+                        guard.insert(
+                            id.clone(),
+                            CacheEntry {
+                                at: now,
+                                ok: false,
+                                models: Vec::new(),
+                                error: error.clone(),
+                            },
+                        );
+                    }
+                    results.insert(id.clone(), build_result(&id, false, now, Vec::new(), error));
+                }
+                Err(_) => {
+                    // 单个查询任务异常退出：对应 id 会在下面按缺失兜底成错误项。
+                }
+            }
+        }
+    }
+
+    let accounts_out: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            results.remove(id).unwrap_or_else(
+                || json!({ "accountId": id, "ok": false, "error": "查询任务异常中断" }),
+            )
+        })
+        .collect();
+    json!({ "accounts": accounts_out })
+}
+
+fn build_result(id: &str, ok: bool, fetched_at: i64, models: Vec<Value>, error: String) -> Value {
+    if ok {
+        json!({
+            "accountId": id,
+            "ok": true,
+            "fetchedAt": fetched_at,
+            "models": models,
+        })
+    } else {
+        json!({ "accountId": id, "ok": false, "error": error })
+    }
 }
 
 #[cfg(test)]

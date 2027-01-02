@@ -7,6 +7,7 @@ import type {
   CheckinSnapshot,
   CreditExpiry,
   CredentialConfig,
+  ModelQuotaProgressEntry,
   RateLimitBorrowed,
   RateLimitEntry,
   TravelStatus,
@@ -43,6 +44,8 @@ export interface AccountCardProps {
   rateLimits?: RateLimitEntry[];
   /** 跨客户端兜底（13-B）：VS Code 无自有记录时提示「其它客户端限流至 …」。 */
   rateLimitBorrowed?: RateLimitBorrowed | null;
+  /** 官方模型免费额度进度（百分比展示）；缺失时不渲染额度行。 */
+  modelQuota?: ModelQuotaProgressEntry[];
   credit?: CreditExpiry;
   creditLoading?: boolean;
   /** 该账号积分最近一次查询完成时间（时间戳） */

@@ -154,8 +154,10 @@ export interface RateLimitEntry {
   firstSeenAt: number;
   /** 去重前的原始命中行数（调试/排查用）。 */
   hitCount: number;
-  /** 来源：workbuddy-cn / workbuddy-ai / codebuddy-cli / codebuddy-ide / codebuddy-cn-ide（第四轮 13）。 */
+  /** 来源：workbuddy-cn / workbuddy-ai / codebuddy-cli / codebuddy-ide / codebuddy-cn-ide（第四轮 13） */
   source?: string;
+  /** 官方额度剩余百分比（0–100）；仅来源为官方额度（quota-api）时存在。 */
+  remainingPercent?: number;
 }
 
 /**

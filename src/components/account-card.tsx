@@ -8,6 +8,7 @@ import { AccountCardActions } from "./account-card/tool-actions";
 import { AccountCardHeader } from "./account-card/header";
 import { AccountCreditSection } from "./account-card/credit-section";
 import type { AccountCardProps } from "./account-card/types";
+import { ModelQuotaSummary } from "./account-card/model-quota";
 import { AccountStatusChips } from "./account-card/status-chips";
 
 export function AccountCard(props: AccountCardProps) {
@@ -38,7 +39,10 @@ export function AccountCard(props: AccountCardProps) {
    * 只订阅真正需要的桶；普通卡片（无限额、无标记、无切号、无保活）不订阅。
    */
   const markExpiresAt = account.mark?.expiresAt ?? null;
-  const needsFastClock = Boolean(rateLimits?.length) || markExpiresAt !== null;
+  const needsFastClock =
+    Boolean(rateLimits?.length) ||
+    markExpiresAt !== null ||
+    Boolean(props.modelQuota?.some((item) => item.remainingPercent <= 0 && item.resetAt));
   const lastUsedAt = account.lastUsedAt ?? null;
   const needsSlowClock =
     lastUsedAt !== null ||
@@ -83,6 +87,7 @@ export function AccountCard(props: AccountCardProps) {
         {props.renewalNotice ? (
           <div className={compact ? "px-3.5 pb-1 pt-1" : "px-5 pb-1 pt-1"}>{props.renewalNotice}</div>
         ) : null}
+        <ModelQuotaSummary quota={props.modelQuota} now={now} compact={compact} />
         <AccountCreditSection
           account={account}
           compact={compact}

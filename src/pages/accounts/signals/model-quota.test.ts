@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { mergeRateLimitMaps, quotaEntriesByAccount } from "./model-quota";
+import {
+  limitedEntriesFromQuotaMap,
+  mergeRateLimitMaps,
+  quotaEntriesByAccount,
+} from "./model-quota";
 import type { ModelQuotaProgressPayload, RateLimitEntry } from "@/lib/types";
 
 const NOW = 1_800_000_000_000;
@@ -41,12 +45,46 @@ describe("quotaEntriesByAccount：官方额度进度 → 限流条目", () => {
           firstSeenAt: NOW - 5_000,
           hitCount: 1,
           source: "quota-api",
+          remainingPercent: 0,
         },
       ],
     });
   });
 
-  it("未受限（limited=false，如已用 70% 的 Normal）不生成标记", () => {
+  it("只有剩余 0% 才算用完：limited=true 但剩余 30% 不生成；limited=false 但剩余 0% 仍生成", () => {
+    const out = quotaEntriesByAccount(
+      payload([
+        {
+          accountId: "a1",
+          ok: true,
+          fetchedAt: NOW,
+          models: [
+            {
+              model: "m-inconsistent-used",
+              status: "normal",
+              percent: 70,
+              remainingPercent: 30,
+              resetAt: NOW + 60_000,
+              limited: true,
+            },
+            {
+              model: "m-inconsistent-zero",
+              status: "normal",
+              percent: 100,
+              remainingPercent: 0,
+              resetAt: NOW + 60_000,
+              limited: false,
+            },
+          ],
+        },
+      ]),
+      NOW,
+    );
+    expect(out.a1.map((e) => e.model)).toEqual(["m-inconsistent-zero"]);
+    expect(out.a1[0].remainingPercent).toBe(0);
+  });
+
+  it("未用完（剩余 30%，如已用 70% 的 Normal）不生成限额标记", () => {
     const out = quotaEntriesByAccount(
       payload([
         {
@@ -158,6 +196,77 @@ describe("quotaEntriesByAccount：官方额度进度 → 限流条目", () => {
     );
     expect(out.a1.map((e) => e.model)).toEqual(["m1", "m2"]);
     expect(out.a1.every((e) => e.firstSeenAt === NOW)).toBe(true);
+  });
+});
+
+describe("limitedEntriesFromQuotaMap：原始额度 map → 只含剩余 0% 的限额条目", () => {
+  it("仅剩余 0% 且 resetAt 未过期生成条目，剩余 >0 的模型不进入限额标记", () => {
+    const out = limitedEntriesFromQuotaMap(
+      {
+        a1: [
+          {
+            model: "hy4.1-flash",
+            status: "normal",
+            percent: 0,
+            remainingPercent: 100,
+            resetAt: null,
+            limited: false,
+          },
+          {
+            model: "deepseek-v4.1-flash",
+            status: "normal",
+            percent: 70,
+            remainingPercent: 30,
+            resetAt: NOW + 1_000,
+            limited: false,
+          },
+          {
+            model: "glm-5.3-flash",
+            status: "pending_auth",
+            percent: 100,
+            remainingPercent: 0,
+            resetAt: NOW + 60_000,
+            limited: true,
+          },
+        ],
+      },
+      NOW,
+    );
+    expect(out.a1).toHaveLength(1);
+    expect(out.a1[0]).toMatchObject({
+      model: "glm-5.3-flash",
+      remainingPercent: 0,
+      source: "quota-api",
+      resetAt: NOW + 60_000,
+    });
+  });
+
+  it("resetAt 为 null / 已过期 / 剩余 >0 时整账号不产出条目", () => {
+    const out = limitedEntriesFromQuotaMap(
+      {
+        a1: [
+          {
+            model: "m-past",
+            status: "exhausted",
+            percent: 100,
+            remainingPercent: 0,
+            resetAt: NOW,
+            limited: true,
+          },
+          {
+            model: "m-half",
+            status: "normal",
+            percent: 50,
+            remainingPercent: 50,
+            resetAt: NOW + 9_000,
+            limited: false,
+          },
+        ],
+        a2: [],
+      },
+      NOW,
+    );
+    expect(out).toEqual({});
   });
 });
 
