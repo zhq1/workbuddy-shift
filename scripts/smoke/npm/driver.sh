@@ -13,6 +13,7 @@
 # 用法：
 #   bash scripts/smoke/npm/driver.sh --version 0.2.5 --prev 0.2.4
 #   bash scripts/smoke/npm/driver.sh --version 0.2.5 --prev 0.2.4 --out /tmp/npm.json
+#   bash scripts/smoke/npm/driver.sh --version 0.2.5 --skip-reason 'PUBLISH_NPM=false'
 set -eu
 
 VERSION=""
@@ -22,16 +23,18 @@ REGISTRY="https://registry.npmjs.org"
 PORT=""
 PREFIX=""
 PACKAGE="workbuddy-shift"
+SKIP_REASON=""
 
 usage() {
   cat <<'USAGE'
-用法：bash scripts/smoke/npm/driver.sh --version <当前版本> [--prev <上一版>] [--out <结果JSON>] [--registry <源>] [--port <端口>]
+用法：bash scripts/smoke/npm/driver.sh --version <当前版本> [--prev <上一版>] [--out <结果JSON>] [--registry <源>] [--port <端口>] [--skip-reason <原因>]
 
-  --version   目标版本（0.2.5），必填
-  --prev      上一版（0.2.4）；为空时升级格记 skipped
-  --out       结果 JSON 路径（默认 <repo>/artifacts/release-smoke/npm.json）
-  --registry  npm 源（默认 https://registry.npmjs.org；只认官方源，避免镜像掩盖缺包）
-  --port      serve 端口（默认自动挑一个空闲端口）
+  --version      目标版本（0.2.5），必填
+  --prev         上一版（0.2.4）；为空时升级格记 skipped
+  --out          结果 JSON 路径（默认 <repo>/artifacts/release-smoke/npm.json）
+  --registry     npm 源（默认 https://registry.npmjs.org；只认官方源，避免镜像掩盖缺包）
+  --port         serve 端口（默认自动挑一个空闲端口）
+  --skip-reason  形态不适用（如 PUBLISH_NPM=false）时写全 skipped 结果并落盘，不跑 npm
 
 本脚本恒 exit 0；判定由 Gate 步骤（render-conclusion.py --gate）负责。
 USAGE
@@ -44,6 +47,7 @@ while [ $# -gt 0 ]; do
     --out) OUT=${2:-}; shift 2 ;;
     --registry) REGISTRY=${2:-}; shift 2 ;;
     --port) PORT=${2:-}; shift 2 ;;
+    --skip-reason) SKIP_REASON=${2:-}; shift 2 ;;
     -h | --help) usage; exit 0 ;;
     *) printf '::warning::未知参数：%s\n' "$1" >&2; exit 0 ;;
   esac
@@ -70,6 +74,19 @@ export SMOKE_RESULT_FILE
 
 # shellcheck disable=SC1091
 . "${DRIVER_DIR}/../common.sh"
+
+# 形态不适用（例如仓库变量 PUBLISH_NPM=false，npm 未发布）时仍写一份**合法**结果：
+# 所有格子记 skipped，说明原因。这样 Gate 能读到 npm.json、triage 不会把「job 被跳过」
+# 误判成「结果文件不可读（流水线缺陷 → FAIL）」，也不再触发无意义的 rerun-job npm。
+if [ -n "${SKIP_REASON}" ]; then
+  smoke_emit npm "${VERSION}" "${PREV}" npm-upgrade
+  for _action in install upgrade version serve api; do
+    smoke_skip "${_action}" "npm CLI 形态不适用：${SKIP_REASON}" "${SKIP_REASON}"
+  done
+  smoke_finish
+  smoke_log "npm 形态已跳过并落盘：${SKIP_REASON} → ${SMOKE_RESULT_FILE}"
+  exit 0
+fi
 
 WORK=$(smoke_workdir)
 # 证据落在结果 JSON 旁边（`artifacts/release-smoke/evidence/npm/`）：workflow 上传的是

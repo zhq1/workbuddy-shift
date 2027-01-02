@@ -24,7 +24,7 @@
 | `desktop-windows` | windows-latest | 15 min | 0.2.4 → **真·应用内升级**到 0.2.5（`--smoke-self-update`）→ 读注册表版本 → 启动四元证据 |
 | `desktop-macos` | macos-latest | 12 min | dmg 覆盖 `/Applications`（`pkg-upgrade`）→ 版本 → 启动 + 单实例 + 落盘 |
 | `desktop-linux` | ubuntu-latest | 15 min | `dpkg -i` 升级（`pkg-upgrade`）+ AppImage 同路径替换（`appimage-replace`，sha256 断言）→ `xvfb` 下启动 |
-| `npm-cli` | ubuntu-latest | 8 min | 平台分包齐全 → `npm i -g` 升级（`npm-upgrade`）→ `version` / `serve` / `/api/status` |
+| `npm-cli` | ubuntu-latest | 8 min | 平台分包齐全 → `npm i -g` 升级（`npm-upgrade`）→ `version` / `serve` / `/api/status`；`PUBLISH_NPM=false` 时写全 `skipped` 的 `npm.json` 落盘（不跳过 job，避免 triage 误判结果缺失） |
 | `container-docker` | ubuntu-latest | 55 min | `ghcr.io` 拉 `:<ver>` 与 `:latest`（digest 相同）→ `healthy` / `/api/status` / `uid=1000` / 卷可写；镜像仍在构建时先等 `docker.yml` 收敛（上限 45 min） |
 | `triage` | ubuntu-latest | 6 min | 归类 A–J → 次数受限的一次性处置 → 结论写回 Release 正文 → 开 issue |
 

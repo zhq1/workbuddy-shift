@@ -217,9 +217,10 @@ jobs:
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    # 未配置 NPM_TOKEN 时仓库变量 PUBLISH_NPM=false，0.10.9 平台分包未发到 npmjs；
-    # 此时 npm-cli 必然因缺包红掉，跳过以避免误报（恢复 npm 发布后自动重新启用）。
-    if: ${{ needs.preflight.outputs.ok == 'true' && vars.PUBLISH_NPM != 'false' }}
+    # 即使 PUBLISH_NPM=false 也要执行 job：driver 会写一份全 skipped 的 npm.json，
+    # 否则 job 被跳过 → npm.json 缺失 → triage 误判成「结果文件不可读（流水线缺陷）」→ FAIL。
+    # 恢复 npm 发布（变量改回 true）后自动走完整验收，无需改 workflow。
+    if: ${{ needs.preflight.outputs.ok == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - name: 准备 Node 22（设计 §4.2 的运行时）
@@ -230,11 +231,17 @@ jobs:
         env:
           # 只连官方源；镜像源的同步延迟会把「缺包」伪装成「网络抖动」。
           NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+          SKIP_REASON: ${{ vars.PUBLISH_NPM == 'false' && '仓库变量 PUBLISH_NPM=false：npm 发布已停用，npm 形态不适用' || '' }}
         run: |
-          bash scripts/smoke/npm/driver.sh \
-            --version "${{ needs.preflight.outputs.version }}" \
-            --prev "${{ needs.preflight.outputs.prev_version }}" \
+          args=(
+            --version "${{ needs.preflight.outputs.version }}"
+            --prev "${{ needs.preflight.outputs.prev_version }}"
             --registry https://registry.npmjs.org
+          )
+          if [ -n "${SKIP_REASON:-}" ]; then
+            args+=(--skip-reason "$SKIP_REASON")
+          fi
+          bash scripts/smoke/npm/driver.sh "${args[@]}"
       - name: Gate（读结果 JSON 判定）
         if: always()
         run: |
