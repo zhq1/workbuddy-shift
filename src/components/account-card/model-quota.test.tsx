@@ -10,6 +10,7 @@ import {
   ModelQuotaSummary,
   quotaKindLabel,
   quotaKindOf,
+  quotaTierOf,
   quotaTooltipText,
   sortQuotaModels,
 } from "./model-quota";
@@ -84,6 +85,39 @@ describe("formatQuotaModelShort：卡面模型简写", () => {
   });
 });
 
+describe("quotaTierOf：按剩余百分比分四档颜色", () => {
+  it("边界：≥50 充足、20–49 偏少、1–19 告急、≤0 用完", () => {
+    expect(quotaTierOf(100)).toBe("plenty");
+    expect(quotaTierOf(50)).toBe("plenty");
+    expect(quotaTierOf(49)).toBe("low");
+    expect(quotaTierOf(20)).toBe("low");
+    expect(quotaTierOf(19)).toBe("critical");
+    expect(quotaTierOf(1)).toBe("critical");
+    expect(quotaTierOf(0)).toBe("empty");
+    expect(quotaTierOf(-5)).toBe("empty");
+  });
+
+  it("渲染：四档颜色互不相同、逐级更醒目（中灰 → 浅橙 → 实橙 → 实红）", () => {
+    const html = renderToStaticMarkup(
+      createElement(ModelQuotaSummary, {
+        quota: [
+          row("m-plenty", 80, null),
+          row("m-low", 30, null),
+          row("m-critical", 10, null),
+          row("m-empty", 0, RESET),
+        ],
+        now: NOW,
+      }),
+    );
+    expect(html.match(/bg-muted text-muted-foreground/g)?.length).toBe(1);
+    expect(html.match(/bg-warning-soft font-medium text-warning/g)?.length).toBe(1);
+    expect(html.match(/bg-warning font-semibold text-background/g)?.length).toBe(1);
+    expect(html.match(/bg-danger font-semibold text-background/g)?.length).toBe(1);
+    // 只有 0% 才附加「重置时刻」文本
+    expect(html.match(/重置<\/span>/g)?.length).toBe(1);
+  });
+});
+
 describe("quotaKindOf：免费 / 付费额度区分", () => {
   it("带 paid 词段算付费，其余算免费；不误判 unpaid 之类", () => {
     expect(quotaKindOf("hy4.1-flash")).toBe("free");
@@ -150,24 +184,26 @@ describe("ModelQuotaSummary 渲染", () => {
     // 完整模型 ID 与额度类型仍保留在 title（tooltip）里
     expect(html).toContain("glm-5.3-flash 剩余 0%");
     expect(html).toContain("免费额度");
-    // 只有剩余 0% 的模型在可见文本里带「重置」与 danger 配色（title 属性另含全部明细）
+    // 只有剩余 0% 的模型在可见文本里带「重置」；0% 用最高档实红配色（title 属性另含全部明细）
     expect(html.match(/重置<\/span>/g)?.length).toBe(1);
-    expect(html.match(/bg-danger-soft/g)?.length).toBe(1);
+    expect(html.match(/bg-danger font-semibold text-background/g)?.length).toBe(1);
   });
 
-  it("付费额度条目单独标「付费」（text-warning），与免费额度可区分", () => {
+  it("付费额度条目单独标「付费」，与免费条目可区分；各按自身百分比取色", () => {
     const html = renderToStaticMarkup(
       createElement(ModelQuotaSummary, {
-        quota: [row("deepseek-v4.1-flash-paid", 50, null), row("deepseek-v4.1-flash", 80, null)],
+        quota: [row("deepseek-v4.1-flash-paid", 50, null), row("deepseek-v4.1-flash", 30, null)],
         now: NOW,
       }),
     );
-    expect(html).toContain("付费");
-    expect(html).toContain("免费");
+    expect(html.match(/>付费</g)?.length).toBe(1);
+    expect(html.match(/>免费</g)?.length).toBe(1);
     expect(html).toContain("deepseek-v4.1-flash-paid 剩余 50%（付费额度）");
-    expect(html).toContain("text-warning");
     // 同一模型名同时出现免费与付费两条，靠标签区分而不是混为一条
     expect(html.match(/DS V4\.1 Flash/g)?.length).toBe(2);
+    // 50% 属「充足」中性档，30% 属「偏少」浅橙档
+    expect(html.match(/bg-muted text-muted-foreground/g)?.length).toBe(1);
+    expect(html.match(/bg-warning-soft font-medium text-warning/g)?.length).toBe(1);
   });
 
   it("紧凑卡：容器 flex-wrap 自动换行（不再 truncate 成一行省略号），真实 5 条变体各有其名", () => {
@@ -190,15 +226,16 @@ describe("ModelQuotaSummary 渲染", () => {
     expect(html).toContain("glm-5.3-flash 剩余 100%（免费额度）");
   });
 
-  it("紧凑卡：剩余 0% 同样标红", () => {
+  it("紧凑卡：剩余 0% 用最高档实红配色、剩余 40% 用浅橙档", () => {
     const html = renderToStaticMarkup(
       createElement(ModelQuotaSummary, {
-        quota: [row("glm-5.3-flash", 0, RESET)],
+        quota: [row("glm-5.3-flash", 0, RESET), row("deepseek-v4.1-flash", 40, null)],
         now: NOW,
         compact: true,
       }),
     );
-    expect(html).toContain("bg-danger-soft");
+    expect(html).toContain("bg-danger font-semibold text-background");
+    expect(html).toContain("bg-warning-soft font-medium text-warning");
     expect(html).toContain("0%");
   });
 });

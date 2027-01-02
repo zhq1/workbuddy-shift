@@ -229,16 +229,45 @@ export function quotaTooltipText(
     .join("\n");
 }
 
+/** 额度颜色档位：越接近用完越醒目（中灰 → 浅橙 → 实橙 → 实红）。 */
+export type QuotaTier = "plenty" | "low" | "critical" | "empty";
+
 /**
- * 官方模型额度百分比行（每个可见模型一个标签；剩余 0% 才标红并显示重置时刻）。
+ * 剩余百分比 → 颜色档位（纯函数，边界固定）：
+ * - `plenty`：50–100%，充足，中性色；
+ * - `low`：20–49%，偏少，浅橙提醒；
+ * - `critical`：1–19%，告急，实心橙 + 反色文字；
+ * - `empty`：0%，用完，实心红 + 反色文字（最高优先级）。
+ */
+export function quotaTierOf(remainingPercent: number): QuotaTier {
+  if (remainingPercent <= 0) return "empty";
+  if (remainingPercent < 20) return "critical";
+  if (remainingPercent < 50) return "low";
+  return "plenty";
+}
+
+/**
+ * 四档配色（字面量类名，Tailwind 可静态扫描，不在运行时拼 `bg-${x}`）。
+ *
+ * 实心档的反色文字用 `text-background`（与主题背景相反）：浅色主题是深橙/深红底配白字，
+ * 深色主题是亮橙/亮红底配深字，两套主题下都有足够对比度；不写死 `text-white`。
+ */
+const QUOTA_TIER_CLASS: Record<QuotaTier, string> = {
+  plenty: "bg-muted text-muted-foreground",
+  low: "bg-warning-soft font-medium text-warning",
+  critical: "bg-warning font-semibold text-background",
+  empty: "bg-danger font-semibold text-background",
+};
+
+/**
+ * 官方模型额度百分比行（每个可见模型一个标签；颜色随剩余额度分四档递进）。
  *
  * - 常规卡与紧凑卡都逐模型渲染为可自动换行的小标签：`<模型简写> <免费/付费> <X%>`；
- *   用完的（剩余 0%）用 danger 配色，常规卡附 `HH:MM 重置`；
+ *   档位见 [`quotaTierOf`]：充足中性、20–49% 浅橙、1–19% 实橙、0% 实红；
  * - 容器用 `flex-wrap`（不再单行截断成 `…`），模型多时自然折行；
  * - 模型简写用 [`formatQuotaModelShort`]（保留 Flash / Ctrl / Exp 等变体差异），
- *   额度类型用 [`quotaKindOf`] 区分免费 / 付费；完整模型 ID 与明细在 tooltip 里。
- *
- * 「用完」只按剩余 0% 判定：剩余 >0（例如已用 70% 剩 30%）是正常提示，不算限流。
+ *   额度类型用 [`quotaKindOf`] 区分免费 / 付费；完整模型 ID 与明细在 tooltip 里；
+ * - 「用完」仍只按剩余 0% 判定（0% 才有 `HH:MM 重置`），档位只影响配色与字重。
  */
 export function ModelQuotaSummary({
   quota,
@@ -262,7 +291,8 @@ export function ModelQuotaSummary({
     >
       <span className="text-muted-foreground">模型额度</span>
       {rows.map((row) => {
-        const exhausted = row.remainingPercent <= 0;
+        const tier = quotaTierOf(row.remainingPercent);
+        const exhausted = tier === "empty";
         const kind = quotaKindOf(row.model);
         const reset =
           !compact && exhausted && row.resetAt && row.resetAt > now
@@ -274,16 +304,14 @@ export function ModelQuotaSummary({
             className={cn(
               "rounded tabular-nums whitespace-nowrap",
               compact ? "px-1 py-0.5" : "px-1.5 py-0.5",
-              exhausted
-                ? "bg-danger-soft font-medium text-danger"
-                : "bg-muted text-muted-foreground",
+              QUOTA_TIER_CLASS[tier],
             )}
           >
             {formatQuotaModelShort(row.model)}{" "}
             <span
               className={cn(
                 "rounded px-0.5 text-[10px]",
-                kind === "paid" ? "font-medium text-warning" : "opacity-75",
+                kind === "paid" ? "font-medium opacity-90" : "opacity-75",
               )}
             >
               {quotaKindLabel(kind)}
