@@ -112,6 +112,26 @@ WebKitGTK 偶发起不来属于环境限制。设计里给了 `blocked` 的**充
 | **I** 容器不可用 | unhealthy / `uid != 1000` / 卷不可写 | 同上 | — |
 | **J** 无法判定 | `blocked` 的三条件 | 只记 ⛔ + 原因，**不开 issue** | — |
 
+### 排队取消自动重试（防 runner 排队超时）
+
+GitHub 托管 runner 排队超过 15 分钟时会直接取消尚未拿到 runner 的 job（`conclusion=cancelled`、
+`runner_name` 为空、无实质步骤），导致 `<form>.json` 缺失、triage 误判 FAIL。
+`.github/workflows/release-smoke-queue-retry.yml` 是这条链路的看门狗，由
+`workflow_run`（release-smoke 失败/取消时）与每 20 分钟定时兜底触发，调用
+`scripts/smoke/queue_retry.py` 自动重跑该类 job：
+
+| 闸门 | 行为 |
+| --- | --- |
+| 仅排队取消 | 只处理 `RETRYABLE_JOBS` 中 `cancelled`、无 `runner_name`、无实质步骤的 job；真实失败交 `dispose.py` / issue |
+| `run_attempt < 4` | 最多重试 3 次（attempt 1→4），防风暴 |
+| 单 run ≤ 2 个 job | 一次最多重跑 2 个排队取消的 job |
+| 只处理 6 小时内 run | 避免误碰历史 run |
+| `dry_run` 零 gh 调用 | 演练/手工触发只打印命令 |
+
+重跑单个 job 后 GitHub 会自动重跑依赖它的 `triage`，整块替换 Release 正文结论区块；
+注意单 job 重跑会让 `run_attempt` 递增，而 `dispose.py` 的 `attempt>=2` 闸门不重跑，
+两者不冲突。
+
 ### 处置闸门（防风暴）
 
 | 闸门 | 行为 |

@@ -53,6 +53,9 @@ permissions:
   actions: write       # gh run rerun / gh workflow run（A/B/C/D 类处置）
   packages: read       # 预检探测 ghcr.io manifests；容器 job 拉私有镜像也要它
 
+# 托管 runner 排队超过 15 分钟被取消（cancelled / 无 runner）时，由
+# release-smoke-queue-retry.yml 自动重跑排队取消的 job（最多 3 次），不会因队列波动误判 FAIL。
+#
 # 同 tag 只保留 1 个验收 run（新的取消旧的）；不同 tag 互不阻塞。
 concurrency:
   group: release-smoke-${{ github.event.release.tag_name || inputs.tag }}

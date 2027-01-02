@@ -1,0 +1,61 @@
+name: release-smoke queue retry
+
+# release-smoke 的「排队取消」看门狗（防止 GitHub 托管 runner 排队 15 分钟被取消）。
+#
+# 背景：macos-latest 等托管池偶发排队超过 15 分钟，GitHub 会在 job 尚未分配到 runner
+# 时直接把 job 标记为 cancelled，导致 <form>.json 缺失、triage 误判 FAIL。
+# 本 workflow 只在 job 属于「排队超时取消」时重跑该 job（最多 3 次），不碰真实失败；
+# 重跑单个 job 后 GitHub 会自动重跑依赖它的 triage，刷新 Release 正文结论区块。
+#
+# 与 triage 的 dispose.py 分工：dispose 处理 A–J 类产品/产物失败且 attempt>=2 不重跑，
+# 本 workflow 只处理基础设施排队取消，两者不重叠。
+on:
+  workflow_run:
+    workflows: ["release-smoke"]
+    types: [completed]
+  schedule:
+    # 兜底：覆盖 workflow_run 事件漏触发或手动重跑卡住的情况
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: '指定 release-smoke run id（留空=自动找最近 6 小时内的失败 run）'
+        required: false
+        type: string
+      dry_run:
+        description: '只打印将要执行的 gh 命令，不发任何请求'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  actions: write      # POST /actions/jobs/{id}/rerun
+  contents: read
+
+concurrency:
+  group: release-smoke-queue-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: 排队取消自动重试
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    if: >-
+      ${{
+        github.event_name != 'workflow_run' ||
+        contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+      }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 检测并重试排队取消的 job
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id || '' }}
+          DRY_RUN: ${{ inputs.dry_run == 'true' && '--dry-run' || '' }}
+        run: |
+          args=(--repo "$GH_REPO" --out "$GITHUB_STEP_SUMMARY")
+          if [ -n "${RUN_ID:-}" ]; then args+=(--run-id "$RUN_ID"); fi
+          if [ -n "${DRY_RUN:-}" ]; then args+=("$DRY_RUN"); fi
+          python3 scripts/smoke/queue_retry.py "${args[@]}"
